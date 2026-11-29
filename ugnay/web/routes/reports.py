@@ -21,6 +21,7 @@ def _snapshot(scan_report, selected_device_id=None):
             selected_ip = device["ip_address"]
         devices.append({"name": device.get("name") or device.get("hostname") or "Unnamed device",
                         "hostname": device.get("hostname"), "ip_address": device["ip_address"],
+                        "mac_address": device.get("mac_address"),
                         "trust": (device.get("trust") or "review").capitalize(),
                         "first_discovered": device.get("first_seen"),
                         "last_scan_response": device.get("last_seen"),

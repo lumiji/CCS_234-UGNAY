@@ -32,3 +32,6 @@ class NetworkPlatform(Protocol):
 
     def icmp_probe(self, address: str, timeout_ms: int, process_timeout: float) -> dict:
         """Return the raw result of a single ICMP probe."""
+
+    def neighbor_macs(self) -> dict[str, str]:
+        """Return normalized MAC addresses currently known by the local neighbor cache."""

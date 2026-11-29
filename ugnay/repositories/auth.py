@@ -84,6 +84,12 @@ class AuthStore:
                 )
                 db.execute("UPDATE users SET approved = 1")
 
+            device_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(discovered_devices)")
+            }
+            if "mac_address" not in device_columns:
+                db.execute("ALTER TABLE discovered_devices ADD COLUMN mac_address TEXT")
+
         self.dummy_hash = password_hash(secrets.token_urlsafe(24))
 
     @contextmanager

@@ -14,6 +14,7 @@ isolated from the main application.
 """
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from datetime import datetime
 from ipaddress import IPv4Address, IPv4Interface, ip_address, ip_network
 import json
@@ -25,6 +26,7 @@ from ..platform import current_network_platform
 from ..platform.interface import (
     NetworkPlatform,
     PlatformHelperError,
+    PlatformError,
     PlatformResponseError,
     PlatformTimeoutError,
     PlatformUnsupportedError,
@@ -344,8 +346,16 @@ class DiscoveryService:
 
         # Sort discovered devices by their numeric IP addresses for consistent
         # display and reporting in the application.
+        # Ping probes populate the neighbor cache. Enrich the resulting devices
+        # with best-effort MAC data without turning cache availability into a
+        # discovery requirement.
+        lookup_macs = getattr(self.platform, "neighbor_macs", None)
+        try:
+            macs = lookup_macs() if lookup_macs else {}
+        except PlatformError:
+            macs = {}
         devices = tuple(sorted(
-            devices_by_ip.values(),
+            (replace(device, mac_address=macs.get(device.ip_address)) for device in devices_by_ip.values()),
             key=lambda device: int(IPv4Address(device.ip_address))
         ))
 

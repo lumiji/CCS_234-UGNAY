@@ -89,6 +89,7 @@ class Device:
     """
     ip_address: str
     hostname: Optional[str] = None
+    mac_address: Optional[str] = None
     kind: str = "computer"
     last_seen: Optional[datetime] = None
     result: Optional[PingResult] = None

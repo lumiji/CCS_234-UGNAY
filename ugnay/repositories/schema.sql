@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS discovered_devices (
     subnet TEXT NOT NULL,
     ip_address TEXT NOT NULL,
     hostname TEXT,
+    mac_address TEXT,
     label TEXT NOT NULL DEFAULT '',
     trust TEXT NOT NULL DEFAULT 'review' CHECK (trust IN ('trusted','review','flagged')),
     first_seen TEXT NOT NULL,

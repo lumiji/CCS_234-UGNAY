@@ -54,9 +54,12 @@ class DashboardStore:
                 existing = db.execute("""SELECT d.id,s.forgotten_at FROM discovered_devices d
                     LEFT JOIN device_security s ON s.device_id=d.id WHERE d.subnet=? AND d.ip_address=?""",
                     (subnet, device.ip_address)).fetchone()
-                db.execute("""INSERT INTO discovered_devices (subnet,ip_address,hostname,first_seen,last_seen)
-                    VALUES (?,?,?,?,?) ON CONFLICT(subnet,ip_address) DO UPDATE SET hostname=excluded.hostname,last_seen=excluded.last_seen""",
-                    (subnet, device.ip_address, device.hostname, at, timestamp(device.last_seen) if device.last_seen else at))
+                db.execute("""INSERT INTO discovered_devices (subnet,ip_address,hostname,mac_address,first_seen,last_seen)
+                    VALUES (?,?,?,?,?,?) ON CONFLICT(subnet,ip_address) DO UPDATE SET
+                    hostname=excluded.hostname,mac_address=COALESCE(excluded.mac_address,discovered_devices.mac_address),
+                    last_seen=excluded.last_seen""",
+                    (subnet, device.ip_address, device.hostname, device.mac_address, at,
+                     timestamp(device.last_seen) if device.last_seen else at))
                 identifier = db.execute("SELECT id FROM discovered_devices WHERE subnet=? AND ip_address=?", (subnet, device.ip_address)).fetchone()[0]
                 device_ids.append(identifier)
                 if existing and existing["forgotten_at"]:
@@ -223,7 +226,6 @@ class DashboardStore:
                     ORDER BY julianday(flagged_at) DESC,d.id DESC"""):
                 device = dict(row)
                 device["name"] = device["label"] or device["hostname"] or "Unnamed device"
-                device["mac_address"] = None
                 flagged.append(device)
             forgotten = [{**json.loads(row["snapshot"]), "archive_id": row["id"],
                           "forgotten_at": row["forgotten_at"]} for row in db.execute(
@@ -243,7 +245,6 @@ class DashboardStore:
                 raise AuthError("This device is already forgotten.", 409)
             saved = dict(row)
             saved["name"] = saved["label"] or saved["hostname"] or "Unnamed device"
-            saved["mac_address"] = None
             db.execute("INSERT INTO forgotten_devices (device_id,forgotten_at,snapshot) VALUES (?,?,?)",
                        (identifier, at, json.dumps(saved)))
             db.execute("""INSERT INTO device_security (device_id,forgotten_at) VALUES (?,?)

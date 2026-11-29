@@ -1,7 +1,9 @@
 """Windows implementation of the platform network interface."""
 
 from importlib.resources import as_file, files
+from ipaddress import IPv4Address
 import json
+import re
 import subprocess
 import sys
 
@@ -17,6 +19,13 @@ class WindowsNetworkPlatform:
     """Runs the isolated native Windows helper programs packaged with UGNAY."""
 
     _RESOURCE_PACKAGE = "ugnay.platform.windows"
+    _MAC_ADDRESS = re.compile(r"^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+    _NEIGHBOR_COMMAND = (
+        "$ErrorActionPreference='Stop'; "
+        "Get-NetNeighbor -AddressFamily IPv4 | "
+        "Select-Object IPAddress,LinkLayerAddress,State,InterfaceAlias | "
+        "ConvertTo-Json -Compress"
+    )
 
     @staticmethod
     def _require_windows():
@@ -70,3 +79,45 @@ class WindowsNetworkPlatform:
         if not isinstance(reply, dict):
             raise PlatformResponseError("Windows returned an invalid ICMP probe response.")
         return reply
+
+    def neighbor_macs(self):
+        """Read IPv4-to-MAC mappings from Windows' local neighbor cache."""
+        self._require_windows()
+        try:
+            completed = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", self._NEIGHBOR_COMMAND],
+                capture_output=True,
+                encoding="utf-8",
+                check=True,
+                timeout=15,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise PlatformTimeoutError(str(error)) from error
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or "").strip().splitlines()
+            raise PlatformHelperError(detail[0] if detail else "Get-NetNeighbor exited unsuccessfully.") from error
+        except (OSError, UnicodeError) as error:
+            raise PlatformHelperError(str(error)) from error
+
+        rows = self._json_output(completed, "neighbor cache")
+        if rows is None:
+            return {}
+        if isinstance(rows, dict):
+            rows = [rows]
+        if not isinstance(rows, list):
+            raise PlatformResponseError("Windows returned an unexpected neighbor cache format.")
+
+        macs = {}
+        for row in rows:
+            if not isinstance(row, dict) or row.get("State") == "Unreachable":
+                continue
+            try:
+                address = str(IPv4Address(row.get("IPAddress")))
+            except (TypeError, ValueError):
+                continue
+            mac = row.get("LinkLayerAddress")
+            if not isinstance(mac, str) or not self._MAC_ADDRESS.fullmatch(mac):
+                continue
+            macs[address] = mac.replace("-", ":").upper()
+        return macs

@@ -17,6 +17,8 @@ import secrets
 import sqlite3
 import time
 
+from ..paths import SCHEMA_PATH
+
 
 class AuthError(ValueError):
     """
@@ -62,7 +64,7 @@ class AuthStore:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(
-                Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+                SCHEMA_PATH.read_text(encoding="utf-8")
             )
 
             db.execute("BEGIN IMMEDIATE")

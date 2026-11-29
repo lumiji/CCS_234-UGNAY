@@ -18,17 +18,17 @@ from datetime import datetime
 from ipaddress import IPv4Address, IPv4Interface, ip_address, ip_network
 import json
 from math import isfinite
-from pathlib import Path
 import subprocess
 import sys
 from ..domain.models import Device, DiscoveryResult, NetworkInfo
+from ..paths import ICMP_PROBE_HELPER, WINDOWS_NETWORK_HELPER
 
 
 # Path to the helper responsible for retrieving Windows network adapter metadata.
-_NETWORK_HELPER = Path(__file__).with_name("windows_network.py").resolve()
+_NETWORK_HELPER = WINDOWS_NETWORK_HELPER
 
 # Path to the helper responsible for sending ICMP echo requests.
-_PROBE_HELPER = Path(__file__).with_name("icmp_probe.py").resolve()
+_PROBE_HELPER = ICMP_PROBE_HELPER
 
 # Python script used to perform reverse DNS hostname resolution.
 _HOSTNAME_QUERY = """

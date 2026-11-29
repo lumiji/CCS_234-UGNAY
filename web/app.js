@@ -114,12 +114,13 @@ async function showWorkspace(session) {
   clearTimeout(state.polling);
   $("auth-view").hidden = true;
   const user = session.user, guest = user.role === "guest", admin = user.role === "admin";
-  $("workspace").hidden = !admin;
-  $("member-workspace").hidden = admin;
+  $("workspace").hidden = guest;
+  $("member-workspace").hidden = !guest;
+  $("workspace").setAttribute("aria-label", admin ? "Administrator dashboard" : "User dashboard");
   document.body.classList.add("authenticated");
-  document.body.classList.toggle("member-view", !admin);
+  document.body.classList.toggle("member-view", guest);
   document.title = "Your network · UGNAY";
-  if (!admin) {
+  if (guest) {
     UgnayDashboard.reset();
     $("member-welcome").textContent = guest ? "Welcome, guest." : `Hello, ${user.username}.`;
     $("member-role").textContent = guest ? "Guest" : "User";
@@ -155,11 +156,11 @@ async function loadNetwork() {
   clearTimeout(state.polling);
   const request = ++state.networkSequence;
   try {
-    const admin = session.user.role === "admin";
-    const network = await api(admin ? "/api/admin/dashboard" : "/api/network");
+    const admin = session.user.role === "admin", guest = session.user.role === "guest";
+    const network = await api(guest ? "/api/network" : admin ? "/api/admin/dashboard" : "/api/dashboard");
     if (state.session !== session || request !== state.networkSequence) return;
-    if (admin) UgnayDashboard.render(network); else renderMemberNetwork(network);
-  } catch (error) { if (state.session === session) message(session.user.role === "admin" ? "workspace-message" : "member-message", error.message); }
+    if (guest) renderMemberNetwork(network); else UgnayDashboard.render(network);
+  } catch (error) { if (state.session === session) message(session.user.role === "guest" ? "member-message" : "workspace-message", error.message); }
   finally { if (state.session === session && request === state.networkSequence) state.polling = setTimeout(loadNetwork, 2500); }
 }
 
@@ -269,7 +270,7 @@ $("close-reset").addEventListener("click", () => $("reset-dialog").close());
 async function logOut(button) {
   button.disabled = true;
   try { await api("/api/logout", {}); history.replaceState(null, "", "#login"); showAuth("login", true); }
-  catch (error) { message(state.session?.user.role === "admin" ? "workspace-message" : "member-message", error.message); }
+  catch (error) { message(state.session?.user.role === "guest" ? "member-message" : "workspace-message", error.message); }
   finally { button.disabled = false; }
 }
 $("logout").addEventListener("click", () => logOut($("logout")));
@@ -302,7 +303,7 @@ window.addEventListener("hashchange", async () => {
   // Signing up from a guest session explicitly ends the temporary session.
   if (state.session) {
     try { await api("/api/logout", {}); }
-    catch (error) { if (error.status !== 401) { message(state.session?.user.role === "admin" ? "workspace-message" : "member-message", error.message); return; } }
+    catch (error) { if (error.status !== 401) { message(state.session?.user.role === "guest" ? "member-message" : "workspace-message", error.message); return; } }
   }
   showAuth(modeFromHash(), true);
 });

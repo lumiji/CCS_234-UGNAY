@@ -114,16 +114,16 @@ async function showWorkspace(session) {
   clearTimeout(state.polling);
   $("auth-view").hidden = true;
   const user = session.user, guest = user.role === "guest", admin = user.role === "admin";
-  $("workspace").hidden = guest;
-  $("member-workspace").hidden = !guest;
-  $("workspace").setAttribute("aria-label", admin ? "Administrator dashboard" : "User dashboard");
+  const pending = user.status === "pending";
+  const fullWorkspace = admin || user.role === "user" && !pending;
+  $("workspace").hidden = !fullWorkspace;
+  $("member-workspace").hidden = fullWorkspace;
   document.body.classList.add("authenticated");
-  document.body.classList.toggle("member-view", guest);
+  document.body.classList.toggle("member-view", !fullWorkspace);
   document.title = "Your network · UGNAY";
-  if (guest) {
+   if (!fullWorkspace) {
     UgnayDashboard.reset();
 
-    const pending = user.status === "pending";
     const networkPanel = $("member-network-title").closest("section");
 
     networkPanel.hidden = pending;
@@ -161,7 +161,7 @@ async function showWorkspace(session) {
   }
 
   $("welcome-name").textContent = user.username;
-  $("role-badge").textContent = user.role;
+  $("role-badge").textContent = admin ? "Administrator" : "User";
   $("account-email").textContent = user.email;
   $("session-expiry").textContent = new Date(
     session.expires_at * 1000
@@ -211,10 +211,10 @@ async function loadNetwork() {
   clearTimeout(state.polling);
   const request = ++state.networkSequence;
   try {
-    const admin = session.user.role === "admin", guest = session.user.role === "guest";
-    const network = await api(guest ? "/api/network" : admin ? "/api/admin/dashboard" : "/api/dashboard");
+    const admin = session.user.role === "admin", user = session.user.role === "user";
+    const network = await api(admin ? "/api/admin/dashboard" : user ? "/api/dashboard" : "/api/network");
     if (state.session !== session || request !== state.networkSequence) return;
-    if (guest) renderMemberNetwork(network); else UgnayDashboard.render(network);
+    if (admin || user) UgnayDashboard.render(network); else renderMemberNetwork(network);
   } catch (error) { if (state.session === session) message(session.user.role === "guest" ? "member-message" : "workspace-message", error.message); }
   finally { if (state.session === session && request === state.networkSequence) state.polling = setTimeout(loadNetwork, 2500); }
 }

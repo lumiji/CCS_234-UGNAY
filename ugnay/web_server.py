@@ -172,26 +172,15 @@ class Handler(BaseHTTPRequestHandler):
         return user, csrf, expires
 
     def require_workspace(self):
+        """Require an approved user/admin account; guests stay in basic view."""
         user, _, _ = self.require("network.view")
         if user["role"] not in ("user", "admin"):
-            raise AuthError("A user account is required for these workspace views.", 403)
+            raise AuthError("An approved user account is required for this workspace.", 403)
         return user
 
     @staticmethod
-    def user_activities(activities):
-        kinds = {"device_new", "device_returned", "device_absent", "device_rediscovered",
-                 "scan_completed", "scan_failed", "ping_completed", "ping_failed"}
-        return [{key: item[key] for key in ("id", "at", "kind", "message", "device_id")}
-                for item in activities if item["kind"] in kinds]
-
-    @classmethod
-    def user_device(cls, device):
-        fields = ("id", "subnet", "ip_address", "hostname", "label", "name", "trust", "first_seen",
-                  "last_seen", "parent_id", "status", "ping", "ping_history", "device_type", "mac_address")
-        result = {key: device[key] for key in fields if key in device}
-        if "activities" in device:
-            result["activities"] = cls.user_activities(device["activities"])
-        return result
+    def user_activity(activity):
+        return {key: value for key, value in activity.items() if key != "actor"}
 
     def body(self):
         try:
@@ -241,6 +230,20 @@ class Handler(BaseHTTPRequestHandler):
                     state["devices"] = [{key: device[key] for key in (
                         "id", "ip_address", "hostname", "status", "ping")} for device in current["devices"]]
                 self.send(200, state)
+            elif path == "/api/dashboard":
+                self.require_workspace()
+                with self.server.lock:
+                    state = self.server.network.copy()
+                state["activities"] = [self.user_activity(item) for item in state["activities"]]
+                self.send(200, state)
+            elif re.fullmatch(r"/api/devices/\d+", path):
+                self.require_workspace()
+                detail = self.server.dashboard.device_detail(int(path.rsplit("/", 1)[1]))
+                detail["activities"] = [self.user_activity(item) for item in detail["activities"]]
+                self.send(200, {"device": detail})
+            elif re.fullmatch(r"/api/reports/\d+", path):
+                self.require_workspace()
+                self.send(200, {"report": self.server.dashboard.scan_report(int(path.rsplit("/", 1)[1]))})
             elif path == "/api/admin/dashboard":
                 user, _, _ = self.require("dashboard.view")
                 if user["role"] != "admin":

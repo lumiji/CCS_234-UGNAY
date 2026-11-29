@@ -70,6 +70,10 @@ class DashboardTests(unittest.TestCase):
         cls.auth = AuthStore(cls.path)
         cls.accounts = {role: cls.auth.create_user(f"{role}-account", f"{role}@example.test", "A dashboard test password!", role)
                         for role in ("admin", "user")}
+        # Dashboard scenarios exercise an approved regular account. Public
+        # signup intentionally creates pending users.
+        with cls.auth.connect() as db:
+            db.execute("UPDATE users SET approved=1 WHERE id=?", (cls.accounts["user"]["id"],))
         cls.accounts["guest"] = cls.auth.create_guest("testguest")
 
     @classmethod

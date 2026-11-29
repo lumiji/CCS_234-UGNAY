@@ -21,7 +21,7 @@ from ..config import (
     GUEST_SESSION_SECONDS,
     PASSWORD_PBKDF2_ITERATIONS,
     REMEMBERED_SESSION_SECONDS,
-    SCHEMA_PATH,
+    SCHEMA_RESOURCE,
     STANDARD_SESSION_SECONDS,
 )
 
@@ -70,7 +70,7 @@ class AuthStore:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(
-                SCHEMA_PATH.read_text(encoding="utf-8")
+                SCHEMA_RESOURCE.read_text(encoding="utf-8")
             )
 
             db.execute("BEGIN IMMEDIATE")

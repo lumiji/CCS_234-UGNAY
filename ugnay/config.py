@@ -4,6 +4,7 @@ These defaults deliberately keep UGNAY local-only. Deployment-specific values
 can be changed here without searching through route, repository, or service code.
 """
 
+from importlib.resources import files
 from pathlib import Path
 
 
@@ -12,13 +13,14 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_ROOT.parent
 DATA_DIR = PROJECT_ROOT / "data"
 DATABASE_PATH = DATA_DIR / "ugnay.sqlite3"
-STATIC_DIR = PROJECT_ROOT / "web"
-ASSETS_DIR = STATIC_DIR / "assets"
-ICONS_DIR = PROJECT_ROOT / "icons"
-PDF_LOGO_PATH = ICONS_DIR / "icons" / "ugnay_logo_darkblue.png"
-SCHEMA_PATH = PACKAGE_ROOT / "repositories" / "schema.sql"
-WINDOWS_NETWORK_HELPER = PACKAGE_ROOT / "platform" / "windows_network.py"
-ICMP_PROBE_HELPER = PACKAGE_ROOT / "platform" / "icmp_probe.py"
+
+# Packaged resources. These are Traversable objects, not assumed filesystem
+# paths, so they work from installed wheels and zip-based deployments.
+SCHEMA_RESOURCE = files("ugnay.repositories").joinpath("schema.sql")
+STATIC_RESOURCE_DIR = files("ugnay.web").joinpath("static")
+PDF_LOGO_RESOURCE = STATIC_RESOURCE_DIR.joinpath("assets", "ugnay_logo_darkblue.png")
+WINDOWS_NETWORK_HELPER_RESOURCE = files("ugnay.platform").joinpath("windows_network.py")
+ICMP_PROBE_HELPER_RESOURCE = files("ugnay.platform").joinpath("icmp_probe.py")
 
 # Local HTTP server limits
 SERVER_HOST = "127.0.0.1"

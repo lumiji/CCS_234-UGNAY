@@ -1,9 +1,10 @@
 """Saved report retrieval and PDF export routes."""
 
 import re
+from importlib.resources import as_file
 from urllib.parse import parse_qs, urlsplit
 
-from ...config import PDF_LOGO_PATH
+from ...config import PDF_LOGO_RESOURCE
 from ...repositories.auth import AuthError
 from ...services.pdf_export import generate_pdf
 
@@ -53,8 +54,11 @@ def get(handler, path):
         if selected is not None and (not selected.isascii() or not selected.isdecimal()):
             raise AuthError("Invalid selected device.", 400)
         report = handler.server.dashboard.scan_report(scan_id)
-        pdf_bytes = generate_pdf(_snapshot(report, int(selected) if selected is not None else None),
-                                 logo_path=PDF_LOGO_PATH if PDF_LOGO_PATH.is_file() else None)
+        with as_file(PDF_LOGO_RESOURCE) as logo_path:
+            pdf_bytes = generate_pdf(
+                _snapshot(report, int(selected) if selected is not None else None),
+                logo_path=logo_path if logo_path.is_file() else None,
+            )
         handler.send(200, pdf_bytes, "application/pdf",
                      download_name=f"UGNAY_Network_Health_Report_Scan{scan_id}.pdf")
         return True

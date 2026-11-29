@@ -16,19 +16,13 @@ isolated from the main application.
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from ipaddress import IPv4Address, IPv4Interface, ip_address, ip_network
+from importlib.resources import as_file
 import json
 from math import isfinite
 import subprocess
 import sys
 from ..domain.models import Device, DiscoveryResult, NetworkInfo
-from ..config import ICMP_PROBE_HELPER, WINDOWS_NETWORK_HELPER
-
-
-# Path to the helper responsible for retrieving Windows network adapter metadata.
-_NETWORK_HELPER = WINDOWS_NETWORK_HELPER
-
-# Path to the helper responsible for sending ICMP echo requests.
-_PROBE_HELPER = ICMP_PROBE_HELPER
+from ..config import ICMP_PROBE_HELPER_RESOURCE, WINDOWS_NETWORK_HELPER_RESOURCE
 
 # Python script used to perform reverse DNS hostname resolution.
 _HOSTNAME_QUERY = """
@@ -156,14 +150,17 @@ class DiscoveryService:
             # Execute the network helper in an isolated Python process.
             # -I enables isolated mode to reduce interference from the environment.
             # -X utf8 ensures consistent text encoding.
-            completed = subprocess.run(
-                [sys.executable, "-I", "-X", "utf8", str(_NETWORK_HELPER)],
-                capture_output=True,
-                encoding="utf-8",
-                check=True,
-                timeout=60,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
+            # ``as_file`` materializes the helper when the application is
+            # installed from a wheel or zip rather than an editable checkout.
+            with as_file(WINDOWS_NETWORK_HELPER_RESOURCE) as helper:
+                completed = subprocess.run(
+                    [sys.executable, "-I", "-X", "utf8", str(helper)],
+                    capture_output=True,
+                    encoding="utf-8",
+                    check=True,
+                    timeout=60,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
 
         # Handle cases where the helper takes too long to retrieve adapter data.
         except subprocess.TimeoutExpired as error:
@@ -448,18 +445,19 @@ class DiscoveryService:
             try:
                 # Execute the ICMP helper as a separate Python process.
                 # The target IP and timeout are passed as JSON input.
-                completed = subprocess.run(
-                    [sys.executable, "-I", "-X", "utf8", str(_PROBE_HELPER)],
-                    input=json.dumps({
-                        "IPAddress": address,
-                        "TimeoutMs": self.icmp_timeout_ms
-                    }),
-                    capture_output=True,
-                    encoding="utf-8",
-                    check=True,
-                    timeout=self.process_timeout,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                )
+                with as_file(ICMP_PROBE_HELPER_RESOURCE) as helper:
+                    completed = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(helper)],
+                        input=json.dumps({
+                            "IPAddress": address,
+                            "TimeoutMs": self.icmp_timeout_ms
+                        }),
+                        capture_output=True,
+                        encoding="utf-8",
+                        check=True,
+                        timeout=self.process_timeout,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
                 break
 
             except subprocess.TimeoutExpired as error:

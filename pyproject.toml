@@ -17,5 +17,6 @@ ugnay = "ugnay.web.server:main"
 include = ["ugnay*"]
 
 [tool.setuptools.package-data]
+"ugnay" = ["vendor_data/*.csv"]
 "ugnay.repositories" = ["schema.sql"]
 "ugnay.web" = ["static/**/*"]

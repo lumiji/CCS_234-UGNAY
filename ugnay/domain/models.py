@@ -93,6 +93,9 @@ class Device:
     kind: str = "computer"
     last_seen: Optional[datetime] = None
     result: Optional[PingResult] = None
+    vendor: Optional[str] = None
+    is_locally_administered: Optional[bool] = None
+    identification_source: Optional[str] = None
 
     @property
     def display_name(self) -> str:

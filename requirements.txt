@@ -1,1 +1,2 @@
+# Runtime dependency for PDF report generation; the rest uses Python 3.11+ standard library.
 reportlab>=4.0

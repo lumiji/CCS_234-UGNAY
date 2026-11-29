@@ -196,6 +196,14 @@ CREATE TABLE IF NOT EXISTS device_security (
     forgotten_at TEXT
 );
 
+-- Administrator-approved MAC identities. This is separate from
+-- per-address discovery records so trust can follow a device across IP changes.
+CREATE TABLE IF NOT EXISTS device_whitelist (
+    mac_address TEXT PRIMARY KEY,
+    added_at TEXT NOT NULL,
+    added_by TEXT NOT NULL
+);
+
 -- ==================================================
 -- FORGOTTEN DEVICE ARCHIVE
 -- ==================================================

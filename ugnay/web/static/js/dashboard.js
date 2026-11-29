@@ -3262,6 +3262,7 @@ window.UgnayDashboard = (() => {
       ...options,
       drawReplyChart
     });
+    window.UgnaySecurity.mount(options);
 
     lastFingerprint = "";
     selected = null;

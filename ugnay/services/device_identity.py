@@ -13,15 +13,11 @@ import logging
 import re
 
 from functools import lru_cache
-from pathlib import Path
+from importlib.resources import files
 from typing import Optional
 
 
 LOGGER = logging.getLogger(__name__)
-
-VENDOR_DATA_DIR = (
-    Path(__file__).resolve().parent / "vendor_data"
-)
 
 REGISTRY_FILES = (
     ("oui.csv", 6),
@@ -117,7 +113,7 @@ def load_vendor_database():
 
     for filename, prefix_length in REGISTRY_FILES:
 
-        path = VENDOR_DATA_DIR / filename
+        path = files("ugnay").joinpath("vendor_data", filename)
 
         if not path.is_file():
 

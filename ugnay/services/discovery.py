@@ -31,6 +31,7 @@ from ..platform.interface import (
     PlatformTimeoutError,
     PlatformUnsupportedError,
 )
+from .device_identity import identify_mac
 
 # Python script used to perform reverse DNS hostname resolution.
 _HOSTNAME_QUERY = """
@@ -354,8 +355,21 @@ class DiscoveryService:
             macs = lookup_macs() if lookup_macs else {}
         except PlatformError:
             macs = {}
+        enriched_devices = []
+        for device in devices_by_ip.values():
+            identity = identify_mac(macs.get(device.ip_address))
+            enriched_devices.append(replace(
+                device,
+                mac_address=identity["mac_address"],
+                vendor=identity["vendor"],
+                is_locally_administered=identity["is_locally_administered"],
+                identification_source=(
+                    "IEEE vendor registry" if identity["vendor"] else None
+                ),
+            ))
+
         devices = tuple(sorted(
-            (replace(device, mac_address=macs.get(device.ip_address)) for device in devices_by_ip.values()),
+            enriched_devices,
             key=lambda device: int(IPv4Address(device.ip_address))
         ))
 

@@ -78,6 +78,23 @@ class DashboardStore:
                 CREATE INDEX IF NOT EXISTS discovered_devices_mac
                 ON discovered_devices(subnet, mac_address)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_whitelist (
+                    mac_address TEXT PRIMARY KEY,
+                    added_at TEXT NOT NULL,
+                    added_by TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                INSERT OR IGNORE INTO device_whitelist
+                    (mac_address, added_at, added_by)
+                SELECT UPPER(mac_address), MIN(first_seen),
+                       'Existing administrator trust'
+                FROM discovered_devices
+                WHERE trust='trusted' AND mac_address IS NOT NULL
+                AND TRIM(mac_address) != ''
+                GROUP BY UPPER(mac_address)
+            """)
 
     # ==================================================
     # DEVICE DISPLAY NAME
@@ -313,6 +330,13 @@ class DashboardStore:
                     and existing["mac_address"].upper()
                     != mac_address.upper()
                 )
+                is_whitelisted = bool(
+                    mac_address
+                    and db.execute(
+                        "SELECT 1 FROM device_whitelist WHERE mac_address=?",
+                        (mac_address.upper(),),
+                    ).fetchone()
+                )
 
                 # Store the latest observed metadata.
                 # Missing values remain unknown rather than
@@ -484,6 +508,26 @@ class DashboardStore:
                         f"Device responded again: {name}",
                         actor,
                         identifier,
+                    )
+
+                # An explicit MAC whitelist follows the device across IP
+                # changes. Forgotten records remain in review until they are
+                # explicitly added to the whitelist again.
+                if is_whitelisted and not (
+                    existing and existing["forgotten_at"]
+                ):
+                    db.execute(
+                        "UPDATE discovered_devices SET trust='trusted' WHERE id=?",
+                        (identifier,),
+                    )
+                    db.execute(
+                        """
+                        INSERT INTO device_security (device_id, flagged_at)
+                        VALUES (?, NULL)
+                        ON CONFLICT(device_id)
+                        DO UPDATE SET flagged_at=NULL
+                        """,
+                        (identifier,),
                     )
 
             # Detect devices that did not respond
@@ -1072,6 +1116,54 @@ class DashboardStore:
                     409,
                 )
 
+            if "trust" in changes and row["mac_address"]:
+                mac_address = row["mac_address"].upper()
+                if changes["trust"] == "trusted":
+                    db.execute(
+                        """
+                        INSERT INTO device_whitelist
+                            (mac_address, added_at, added_by)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(mac_address)
+                        DO UPDATE SET
+                            added_at=excluded.added_at,
+                            added_by=excluded.added_by
+                        """,
+                        (mac_address, timestamp(), actor),
+                    )
+                else:
+                    db.execute(
+                        "DELETE FROM device_whitelist WHERE mac_address=?",
+                        (mac_address,),
+                    )
+                active_ids = [item[0] for item in db.execute("""
+                    SELECT d.id
+                    FROM discovered_devices d
+                    LEFT JOIN device_security s ON s.device_id=d.id
+                    WHERE UPPER(d.mac_address)=?
+                    AND s.forgotten_at IS NULL
+                """, (mac_address,))]
+                db.execute("""
+                    UPDATE discovered_devices SET trust=?
+                    WHERE UPPER(mac_address)=?
+                    AND id IN (
+                        SELECT d.id FROM discovered_devices d
+                        LEFT JOIN device_security s ON s.device_id=d.id
+                        WHERE UPPER(d.mac_address)=?
+                        AND s.forgotten_at IS NULL
+                    )
+                """, (changes["trust"], mac_address, mac_address))
+                for device_id in active_ids:
+                    db.execute("""
+                        INSERT INTO device_security (device_id, flagged_at)
+                        VALUES (?, ?)
+                        ON CONFLICT(device_id)
+                        DO UPDATE SET flagged_at=excluded.flagged_at
+                    """, (
+                        device_id,
+                        timestamp() if changes["trust"] == "flagged" else None,
+                    ))
+
             for field, value in changes.items():
 
                 value = (
@@ -1135,9 +1227,7 @@ class DashboardStore:
     # ==================================================
 
     def security_snapshot(self):
-        """All saved flags and immutable forget records,
-        across scans and subnets.
-        """
+        """Current blacklist, MAC whitelist, and forgotten-device records."""
 
         with self.auth.connect() as db:
 
@@ -1194,10 +1284,162 @@ class DashboardStore:
                 """)
             ]
 
+            whitelisted = []
+            for row in db.execute("""
+                SELECT
+                    w.mac_address AS whitelist_mac,
+                    w.added_at,
+                    w.added_by,
+                    d.*
+                FROM device_whitelist w
+                LEFT JOIN discovered_devices d
+                    ON d.id=(
+                        SELECT d2.id
+                        FROM discovered_devices d2
+                        LEFT JOIN device_security s2
+                            ON s2.device_id=d2.id
+                        WHERE UPPER(d2.mac_address)=w.mac_address
+                        AND s2.forgotten_at IS NULL
+                        ORDER BY julianday(d2.last_seen) DESC, d2.id DESC
+                        LIMIT 1
+                    )
+                ORDER BY julianday(w.added_at) DESC, w.mac_address
+            """):
+                device = dict(row)
+                device["mac_address"] = device["whitelist_mac"]
+                device = self._format_device_metadata(device)
+                device["name"] = self._device_name(device)
+                whitelisted.append(device)
+
+            available_devices = []
+            seen_macs = set()
+            for row in db.execute("""
+                SELECT d.*
+                FROM discovered_devices d
+                LEFT JOIN device_security s ON s.device_id=d.id
+                WHERE d.mac_address IS NOT NULL
+                AND s.forgotten_at IS NULL
+                ORDER BY julianday(d.last_seen) DESC, d.id DESC
+            """):
+                device = self._format_device_metadata(dict(row))
+                mac_address = (device.get("mac_address") or "").upper()
+                if not mac_address or mac_address in seen_macs:
+                    continue
+                seen_macs.add(mac_address)
+                device["name"] = self._device_name(device)
+                device["whitelisted"] = bool(db.execute(
+                    "SELECT 1 FROM device_whitelist WHERE mac_address=?",
+                    (mac_address,),
+                ).fetchone())
+                available_devices.append(device)
+
         return {
             "blacklisted_devices": flagged,
+            "whitelisted_devices": whitelisted,
+            "available_devices": available_devices,
             "forgotten_devices": forgotten,
         }
+
+    def add_to_whitelist(self, mac_address, actor):
+        """Whitelist a previously detected device by normalized MAC."""
+        at = timestamp()
+        with self.auth.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""
+                SELECT d.id, d.hostname, d.ip_address, d.subnet, d.label,
+                       d.vendor, d.mac_address
+                FROM discovered_devices d
+                LEFT JOIN device_security s ON s.device_id=d.id
+                WHERE UPPER(d.mac_address)=?
+                AND s.forgotten_at IS NULL
+                ORDER BY julianday(d.last_seen) DESC, d.id DESC
+                LIMIT 1
+            """, (mac_address,)).fetchone()
+            if not row:
+                raise AuthError(
+                    "This MAC address is not associated with a detected device.",
+                    404,
+                )
+            db.execute("""
+                INSERT INTO device_whitelist (mac_address, added_at, added_by)
+                VALUES (?, ?, ?)
+                ON CONFLICT(mac_address)
+                DO UPDATE SET added_at=excluded.added_at,
+                              added_by=excluded.added_by
+            """, (mac_address, at, actor))
+            identifiers = [item[0] for item in db.execute("""
+                SELECT d.id
+                FROM discovered_devices d
+                LEFT JOIN device_security s ON s.device_id=d.id
+                WHERE UPPER(d.mac_address)=?
+                AND s.forgotten_at IS NULL
+            """, (mac_address,))]
+            db.execute("""
+                UPDATE discovered_devices SET trust='trusted'
+                WHERE UPPER(mac_address)=?
+                AND id IN (
+                    SELECT d.id FROM discovered_devices d
+                    LEFT JOIN device_security s ON s.device_id=d.id
+                    WHERE UPPER(d.mac_address)=?
+                    AND s.forgotten_at IS NULL
+                )
+            """, (mac_address, mac_address))
+            for identifier in identifiers:
+                db.execute("""
+                    INSERT INTO device_security (device_id, flagged_at)
+                    VALUES (?, NULL)
+                    ON CONFLICT(device_id) DO UPDATE SET flagged_at=NULL
+                """, (identifier,))
+            saved = self._format_device_metadata(dict(row))
+            saved["name"] = self._device_name(saved)
+            self._activity(
+                db,
+                "device_whitelisted",
+                f"Device added to whitelist: {saved['name']} ({mac_address})",
+                actor,
+                row["id"],
+            )
+
+    def remove_from_whitelist(self, mac_address, actor):
+        """Remove MAC authorization and return active records to Review."""
+        with self.auth.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT mac_address FROM device_whitelist WHERE mac_address=?",
+                (mac_address,),
+            ).fetchone()
+            if not row:
+                raise AuthError("This MAC address is not whitelisted.", 404)
+            db.execute(
+                "DELETE FROM device_whitelist WHERE mac_address=?",
+                (mac_address,),
+            )
+            active = list(db.execute("""
+                SELECT d.id, d.hostname, d.ip_address, d.label
+                FROM discovered_devices d
+                LEFT JOIN device_security s ON s.device_id=d.id
+                WHERE UPPER(d.mac_address)=?
+                AND s.forgotten_at IS NULL
+                AND d.trust='trusted'
+            """, (mac_address,)))
+            db.execute("""
+                UPDATE discovered_devices SET trust='review'
+                WHERE UPPER(mac_address)=? AND trust='trusted'
+                AND id IN (
+                    SELECT d.id FROM discovered_devices d
+                    LEFT JOIN device_security s ON s.device_id=d.id
+                    WHERE UPPER(d.mac_address)=?
+                    AND s.forgotten_at IS NULL
+                )
+            """, (mac_address, mac_address))
+            for device in active:
+                self._activity(
+                    db,
+                    "device_whitelist_removed",
+                    f"Device removed from whitelist: {self._device_name(dict(device))}",
+                    actor,
+                    device["id"],
+                )
 
     # ==================================================
     # FORGET DEVICE
@@ -1242,6 +1484,12 @@ class DashboardStore:
                 raise AuthError(
                     "This device is already forgotten.",
                     409,
+                )
+
+            if row["mac_address"]:
+                db.execute(
+                    "DELETE FROM device_whitelist WHERE mac_address=?",
+                    (row["mac_address"].upper(),),
                 )
 
             saved = self._format_device_metadata(

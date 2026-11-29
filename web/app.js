@@ -256,6 +256,19 @@ async function updateUser(id, changes) {
   catch (error) { message("admin-message", error.message); await loadUsers(); }
 }
 
+async function deleteUser(user) {
+  if (!window.confirm(`Delete ${user.username}'s account permanently? This cannot be undone and will end their active sessions.`)) return;
+  message("admin-message");
+  try {
+    await api(`/api/admin/users/${user.id}/delete`, {});
+    await loadUsers();
+    message("admin-message", "Account deleted. Its active sessions have ended.", true);
+  } catch (error) {
+    message("admin-message", error.message);
+    await loadUsers();
+  }
+}
+
 async function loadUsers() {
   const session = state.session;
   if (!session?.user.permissions.includes("users.manage")) return;
@@ -357,6 +370,18 @@ async function loadUsers() {
         actions.append(reset);
       }
 
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "danger-button";
+      remove.textContent = "Delete account";
+      remove.disabled = isSelf;
+      remove.setAttribute("aria-label", `Delete account ${user.username}`);
+      remove.addEventListener("click", async () => {
+        remove.disabled = true;
+        try { await deleteUser(user); } finally { remove.disabled = false; }
+      });
+      actions.append(remove);
+
       actionsCell.append(actions);
       row.append(nameCell, roleCell, statusCell, actionsCell);
       rows.push(row);
@@ -408,7 +433,7 @@ $("close-reset").addEventListener("click", () => $("reset-dialog").close());
 async function logOut(button) {
   button.disabled = true;
   try { await api("/api/logout", {}); history.replaceState(null, "", "#login"); showAuth("login", true); }
-  catch (error) { message(state.session?.user.role === "admin" ? "workspace-message" : "member-message", error.message); }
+  catch (error) { message(state.session?.user.role === "guest" ? "member-message" : "workspace-message", error.message); }
   finally { button.disabled = false; }
 }
 $("logout").addEventListener("click", () => logOut($("logout")));
@@ -441,7 +466,7 @@ window.addEventListener("hashchange", async () => {
   // Signing up from a guest session explicitly ends the temporary session.
   if (state.session) {
     try { await api("/api/logout", {}); }
-    catch (error) { if (error.status !== 401) { message(state.session?.user.role === "admin" ? "workspace-message" : "member-message", error.message); return; } }
+    catch (error) { if (error.status !== 401) { message(state.session?.user.role === "guest" ? "member-message" : "workspace-message", error.message); return; } }
   }
   showAuth(modeFromHash(), true);
 });

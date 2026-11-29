@@ -88,7 +88,7 @@ class WebAuthTests(unittest.TestCase):
             self.assertEqual(self.request(path)[0], 404)
 
     def test_anonymous_access_denied(self):
-        for path in ("/api/session", "/api/network", "/api/admin/users", "/api/admin/dashboard"):
+        for path in ("/api/session", "/api/network", "/api/admin/users", "/api/admin/dashboard", "/api/dashboard", "/api/devices/1", "/api/reports/1"):
             self.assertEqual(self.request(path)[0], 401)
         self.assertEqual(self.request("/api/network/scan", {})[0], 401)
 
@@ -235,6 +235,17 @@ class WebAuthTests(unittest.TestCase):
         with self.assertRaises(AuthError):
             self.auth.authenticate("resetme", PASSWORD)
         self.assertEqual(self.auth.authenticate("resetme", new_password)["id"], target["id"])
+
+    def test_admin_can_delete_another_account_but_not_self(self):
+        target = self.auth.create_user("delete-me", "delete@example.test", PASSWORD)
+        token, _, _ = self.auth.new_session(target)
+        self.login("administrator")
+        self.assertEqual(self.request(f"/api/admin/users/{target['id']}/delete", {})[0], 200)
+        with self.assertRaises(AuthError):
+            self.auth.session(token)
+        users = self.request("/api/admin/users")[1]["users"]
+        self.assertNotIn(target["id"], [user["id"] for user in users])
+        self.assertEqual(self.request(f"/api/admin/users/{self.admin['id']}/delete", {})[0], 400)
 
     def test_rate_limit(self):
         with self.server.lock:

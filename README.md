@@ -36,7 +36,7 @@ regular user, regardless of fields submitted by the client.
 | Role | Permissions |
 | --- | --- |
 | Guest | View the latest discovery results; temporary access for up to two hours |
-| User | View results, run network discovery, and run ping tests |
+| User | Dashboard, Devices, Tests, and Reports; run discovery and ping tests; view names/trust; export reports |
 | Admin | User permissions plus label devices, set device trust, list accounts, change user/admin roles, enable/disable accounts, and reset passwords |
 
 The guest screen keeps the reference layout but disables the password field and
@@ -73,18 +73,21 @@ security configuration. The legacy `--desktop` interface remains a separate,
 unauthenticated local tool; web authentication does not protect direct OS or
 database access.
 
-After an administrator logs in, the admin-only dashboard shows a sidebar, top
-measurements, an interactive network map, and a collapsible device/activity board.
-Users and guests open a separate basic network overview with no admin map,
-trust decisions, activity feed, historical reports, or account controls. Users
-retain discovery and ping testing; guests retain read-only basic results.
+Administrators and users share the Dashboard, Devices, Tests, and Reports layouts:
+the sidebar, top measurements, interactive dashboard map, collapsible lower board,
+device explorer, ping charts, and report selectors/exports. Users have these four
+tabs and read-only device names and trust statuses. Device editing/forgetting,
+Network Map, History, Security, Access, and Settings remain administrator-only.
+Guests open a separate read-only basic network overview.
 Scan network uses the same
 `DiscoveryService.detect_network()` and `scan_network()` path as the desktop app,
 on a background thread. No probes run at startup or login. The most recent
 successful scan is restored from SQLite after a server restart. Results are
-shared through role-appropriate APIs. Dashboard access requires both the admin
-role and `dashboard.view`; non-admin requests receive HTTP 403. Signing out clears
-rendered administrator data from the page before another account can sign in.
+shared through role-appropriate APIs. Administrator endpoints still require the
+admin role and `dashboard.view`. User workspace endpoints require a user/admin
+account and `network.view`, and expose operational activities without actor names
+or recognition-management/archive events. Guests cannot use these endpoints.
+Signing out clears rendered data and report drafts before another account signs in.
 
 ### Dashboard and device recognition
 
@@ -117,6 +120,8 @@ rendered administrator data from the page before another account can sign in.
   four requests to the selected device. The Reply Latency graph compares its latest
   three saved tests by request number, leaving gaps for timeouts. Untested devices
   show an empty graph until a test runs. Background refreshes preserve unsaved edits.
+  Users see the same device list, charts, facts, and operational activity, with
+  read-only recognition details in place of the administrator editing controls.
 - Device details include detected hostname, subnet, IP, first discovery, last scan
   response, and latest ping metrics. Device type and MAC address are marked as
   unavailable when discovery has not identified them. The device history endpoint
@@ -124,8 +129,19 @@ rendered administrator data from the page before another account can sign in.
   the global dashboard feed.
 - Check means Trusted, warning means Review, and x means Flagged. Every newly
   discovered device starts in Review. Administrators can edit its label and trust
-  in profiles opened from Devices or Security. These decisions persist across
-  rescans and restarts.
+  in Devices. These decisions persist across rescans and restarts.
+- Security has separate Blacklist and Deleted Devices tables. The blacklist
+  includes all saved flagged devices, including devices outside the latest scan
+  or on a previously scanned subnet. Its Status/Action menu can move a device to
+  Review, mark it Trusted, or forget it. Flag dates are saved independently of
+  activity-feed retention. Startup preserves older flag dates from retained activity when available;
+  missing flag dates display Not recorded. Undetected MAC addresses display a dash.
+- Forget device is also available in the Devices panel. It removes a device from
+  active lists and saves an immutable archive entry with its name, address, first
+  discovery, and deletion time. Offline devices are not automatically forgotten.
+  Rediscovery returns a forgotten device as Review with a fresh recognition date
+  and no previous label or latest ping; the archive and historical report tests
+  remain saved. Forgetting waits for any running scan or ping test to finish.
 - Recognition is keyed by subnet and IP, because the discovery service does not
   collect MAC addresses or hardware identity. DHCP address reuse can represent a
   different device. Trust labels do not configure a firewall or block traffic.
@@ -167,20 +183,27 @@ rendered administrator data from the page before another account can sign in.
   take priority. Access retains the existing administrator account controls.
 
 SQLite additionally stores `discovered_devices`, `network_scans`,
-`device_ping_tests`, and `network_activity`. History retains up to 100 scans,
+`device_ping_tests`, `network_activity`, `device_security`, and `forgotten_devices`.
+History retains up to 100 scans,
 1,000 ping tests, and 1,000 activity entries. The API exposes the latest 30 scan
 and test summaries and 50 activities. Known device recognition records persist.
-The interface only shows devices in the latest successful scan.
+Active device lists show the latest successful scan excluding forgotten devices.
+Security retains flags and forget records independently of that scan.
 
 | API | Access |
 | --- | --- |
 | `GET /api/network` | Any signed-in account; basic device and ping results, without admin metadata |
+| `GET /api/dashboard` | User/admin; shared dashboard data and operational activities without actor identities or management/archive events |
+| `GET /api/devices/{id}` | User/admin; current device details and ping history, read-only recognition and filtered activities |
+| `GET /api/reports/{scan_id}` | User/admin; saved scan membership, read-only device information and measured test history |
 | `GET /api/admin/dashboard` | Admin only; full map, recognition, activity, metrics, and history |
 | `GET /api/admin/devices/{id}` | Admin only; complete saved device details, its latest 20 activities and three ping tests |
 | `GET /api/admin/reports/{scan_id}` | Admin only; saved scan membership and retained ping tests from that scan until the next scan |
+| `GET /api/admin/security` | Admin only; all saved flagged devices and explicit forget archives |
 | `POST /api/network/scan` | User/admin; no client-supplied subnet or command |
 | `POST /api/devices/{id}/ping` | User/admin; a device in the latest scan, `count` 4/10/20, and optional `timeout_seconds` 1/2/5 (defaults to 1) |
 | `POST /api/devices/{id}` | Admin; `label` and/or `trust` (`trusted`, `review`, `flagged`) |
+| `POST /api/admin/devices/{id}/forget` | Admin with `devices.manage`; empty object, no running scan/ping; archives recognition without removing historical reports |
 
 Device mutations also require the existing Origin and CSRF checks. New tables
 and permissions are added automatically at startup; existing accounts and
@@ -214,6 +237,10 @@ trust/label persistence and scope, guest/user restrictions, measured ping result
 timeouts, invalid targets, serialized operations, failed scans, and empty results.
 Report checks cover historical membership, inclusive/exclusive scan boundaries,
 UTC offsets, complete retained test history, empty scans, and administrator access.
+Security checks cover saved flags, flag timestamps, immutable forget archives,
+rediscovery, historical measurement retention, permissions, CSRF, and busy states.
+User workspace checks cover shared view data, read-only recognition, filtered
+activities, historical reports, guest exclusion, and unchanged admin restrictions.
 `tests/test_connectivity.py` verifies the selected timeout passed to Windows ping,
 the default timeout, and rejection of unsupported timeout values.
 

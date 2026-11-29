@@ -82,7 +82,7 @@ class DashboardTests(unittest.TestCase):
 
     def setUp(self):
         with self.auth.connect() as db:
-            for table in ("network_activity", "device_ping_tests", "network_scans", "discovered_devices"):
+            for table in ("forgotten_devices", "device_security", "network_activity", "device_ping_tests", "network_scans", "discovered_devices"):
                 db.execute(f"DELETE FROM {table}")
         self.discovery, self.connectivity = Discovery(), Connectivity()
         self.server = WebServer(("127.0.0.1", 0), self.path, self.discovery, self.connectivity)
@@ -272,6 +272,83 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("topology", dashboard)
         self.assertIn("trust", dashboard["devices"][0])
 
+    def test_user_dashboard_has_shared_view_data_without_admin_actions_or_actors(self):
+        device = self.scan()["devices"][0]
+        self.request(f"/api/devices/{device['id']}", {"label": "Recognized laptop", "trust": "trusted"})
+        self.server.dashboard.activity("device_forgotten", "Private archive event", "Private administrator", device["id"])
+        self.server.reload_dashboard()
+        status, snapshot = self.request("/api/dashboard", role="user")
+        self.assertEqual(status, 200)
+        for field in ("topology", "metrics", "activities", "scan_history", "test_history", "devices"):
+            self.assertIn(field, snapshot)
+        self.assertEqual(snapshot["devices"][0]["name"], "Recognized laptop")
+        self.assertEqual(snapshot["devices"][0]["trust"], "trusted")
+        self.assertTrue(snapshot["activities"])
+        self.assertTrue(all("actor" not in item for item in snapshot["activities"]))
+        self.assertNotIn("Private archive event", json.dumps(snapshot))
+        self.assertNotIn("Private administrator", json.dumps(snapshot))
+        self.assertNotIn("forgotten_devices", snapshot)
+        self.assertNotIn("devices.manage", self.accounts["user"]["permissions"])
+        self.assertEqual(self.request("/api/admin/dashboard", role="user")[0], 403)
+
+    def test_user_device_details_include_measured_history_and_read_only_recognition(self):
+        device = self.scan()["devices"][0]
+        self.request(f"/api/devices/{device['id']}", {"label": "Shared device name", "trust": "flagged"})
+        self.request(f"/api/devices/{device['id']}/ping", {"count": 4, "timeout_seconds": 2}, role="user")
+        self.idle()
+        status, result = self.request(f"/api/devices/{device['id']}", role="user")
+        self.assertEqual(status, 200)
+        detail = result["device"]
+        self.assertEqual(detail["name"], "Shared device name")
+        self.assertEqual(detail["trust"], "flagged")
+        self.assertEqual(len(detail["ping_history"]), 1)
+        self.assertIsNone(detail["ping_history"][0]["replies"][2]["latency_ms"])
+        self.assertEqual({activity["kind"] for activity in detail["activities"]}, {"device_new", "ping_completed"})
+        self.assertTrue(all("actor" not in activity for activity in detail["activities"]))
+        self.assertEqual(self.request(f"/api/admin/devices/{device['id']}", role="user")[0], 403)
+        self.assertEqual(self.request(f"/api/devices/{device['id']}", {"trust": "trusted"}, role="user")[0], 403)
+        self.assertEqual(self.request(f"/api/admin/devices/{device['id']}/forget", {}, role="user")[0], 403)
+
+    def test_user_reports_include_historical_devices_and_tests(self):
+        original = self.scan()
+        first = original["devices"][0]
+        self.request(f"/api/devices/{first['id']}/ping", {"count": 4}, role="user"); self.idle()
+        self.discovery.devices = (self.discovery.devices[1],)
+        self.scan()
+        status, result = self.request(f"/api/reports/{original['scan_history'][0]['id']}", role="user")
+        self.assertEqual(status, 200)
+        self.assertEqual([device["id"] for device in result["report"]["devices"]], [device["id"] for device in original["devices"]])
+        self.assertEqual(len(result["report"]["devices"][0]["ping_history"]), 1)
+        self.assertEqual(self.request(f"/api/devices/{first['id']}", role="user")[0], 404)
+        self.assertEqual(self.request("/api/reports/99999", role="user")[0], 404)
+        self.assertEqual(self.request("/api/devices/99999", role="user")[0], 404)
+
+    def test_guest_cannot_open_shared_user_views(self):
+        snapshot = self.scan()
+        for path in ("/api/dashboard", f"/api/devices/{snapshot['devices'][0]['id']}", f"/api/reports/{snapshot['scan_history'][0]['id']}"):
+            self.assertEqual(self.request(path, role="guest")[0], 403)
+        self.assertEqual(self.request("/api/network", role="guest")[0], 200)
+
+    def test_user_dashboard_empty_state_and_admin_read_compatibility(self):
+        for role in ("user", "admin"):
+            status, snapshot = self.request("/api/dashboard", role=role)
+            self.assertEqual(status, 200)
+            self.assertIsNone(snapshot["network"])
+            self.assertEqual(snapshot["devices"], [])
+            self.assertEqual(snapshot["scan_history"], [])
+            self.assertEqual(snapshot["test_history"], [])
+
+    def test_user_role_cannot_edit_recognition_with_an_injected_manage_permission(self):
+        device = self.scan()["devices"][0]
+        with self.auth.connect() as db:
+            db.execute("INSERT INTO role_permissions VALUES ('user','devices.manage')")
+        try:
+            self.assertEqual(self.request(f"/api/devices/{device['id']}", {"trust": "trusted"}, role="user")[0], 403)
+            self.assertEqual(self.request(f"/api/admin/devices/{device['id']}/forget", {}, role="user")[0], 403)
+        finally:
+            with self.auth.connect() as db:
+                db.execute("DELETE FROM role_permissions WHERE role='user' AND permission='devices.manage'")
+
     def test_device_details_include_only_selected_device_history(self):
         first, second = self.scan()["devices"]
         self.request(f"/api/devices/{first['id']}", {"label": "Selected workstation"})
@@ -373,6 +450,118 @@ class DashboardTests(unittest.TestCase):
             self.assertNotIn("Private admin label", json.dumps(overview))
             self.assertEqual(overview["devices"][0]["ip_address"], device["ip_address"])
 
+    def test_security_includes_saved_flags_outside_latest_scan(self):
+        first, second = self.scan()["devices"]
+        self.request(f"/api/devices/{first['id']}", {"label": "Flagged workstation", "trust": "flagged"})
+        self.request(f"/api/devices/{second['id']}", {"trust": "trusted"})
+        flagged_at = self.request("/api/admin/security")[1]["blacklisted_devices"][0]["flagged_at"]
+        self.discovery.devices = (self.discovery.devices[1],)
+        self.scan()
+        records = self.request("/api/admin/security")[1]
+        self.assertEqual([item["id"] for item in records["blacklisted_devices"]], [first["id"]])
+        self.assertEqual(records["blacklisted_devices"][0]["name"], "Flagged workstation")
+        self.assertEqual(records["blacklisted_devices"][0]["flagged_at"], flagged_at)
+        self.assertIsNone(records["blacklisted_devices"][0]["mac_address"])
+        self.assertFalse(records["forgotten_devices"], "An offline device is not a deleted device")
+        self.assertEqual(DashboardStore(AuthStore(self.path)).security_snapshot(), records)
+
+    def test_security_flag_date_changes_only_on_new_flag_transition(self):
+        device = self.scan()["devices"][0]
+        path = f"/api/devices/{device['id']}"
+        self.request(path, {"trust": "flagged"})
+        original = self.request("/api/admin/security")[1]["blacklisted_devices"][0]["flagged_at"]
+        self.assertIsNotNone(original)
+        self.request(path, {"trust": "flagged", "label": "Renamed"})
+        self.assertEqual(self.request("/api/admin/security")[1]["blacklisted_devices"][0]["flagged_at"], original)
+        self.request(path, {"trust": "review"})
+        self.assertFalse(self.request("/api/admin/security")[1]["blacklisted_devices"])
+        self.request(path, {"trust": "flagged"})
+        self.assertNotEqual(self.request("/api/admin/security")[1]["blacklisted_devices"][0]["flagged_at"], original)
+
+    def test_forget_archives_device_and_preserves_scan_measurements(self):
+        snapshot = self.scan()
+        first = snapshot["devices"][0]
+        self.request(f"/api/devices/{first['id']}", {"label": "Archived PC", "trust": "flagged"})
+        self.request(f"/api/devices/{first['id']}/ping", {"count": 4})
+        self.idle()
+        path = f"/api/admin/devices/{first['id']}/forget"
+        self.assertEqual(self.request(path, {})[0], 200)
+        current = self.request("/api/admin/dashboard")[1]
+        self.assertNotIn(first["id"], [item["id"] for item in current["devices"]])
+        self.assertIsNone(current["metrics"]["average_latency_ms"])
+        self.assertFalse(current["test_history"])
+        records = self.request("/api/admin/security")[1]
+        self.assertFalse(records["blacklisted_devices"])
+        self.assertEqual(len(records["forgotten_devices"]), 1)
+        archived = records["forgotten_devices"][0]
+        self.assertEqual(archived["name"], "Archived PC")
+        self.assertEqual(archived["first_seen"], first["first_seen"])
+        self.assertTrue(archived["forgotten_at"])
+        self.assertEqual(self.request(path, {})[0], 409)
+        self.assertEqual(self.request(f"/api/devices/{first['id']}", {"trust": "trusted"})[0], 409)
+        self.assertEqual(self.request(f"/api/devices/{first['id']}/ping", {"count": 4})[0], 409)
+        historical = self.request(f"/api/admin/reports/{snapshot['scan_history'][0]['id']}")[1]["report"]
+        self.assertEqual(len(historical["devices"][0]["ping_history"]), 1)
+        reopened = DashboardStore(AuthStore(self.path))
+        self.assertEqual(reopened.security_snapshot(), records)
+        self.assertNotIn(first["id"], [item["id"] for item in reopened.snapshot()["devices"]])
+
+    def test_rediscovery_resets_recognition_and_retains_immutable_forget_archive(self):
+        snapshot = self.scan()
+        device = snapshot["devices"][0]
+        self.request(f"/api/devices/{device['id']}", {"label": "Old label", "trust": "flagged"})
+        self.request(f"/api/devices/{device['id']}/ping", {"count": 4}); self.idle()
+        self.request(f"/api/admin/devices/{device['id']}/forget", {})
+        archive = self.request("/api/admin/security")[1]["forgotten_devices"][0]
+        rediscovered = self.scan()["devices"][0]
+        self.assertEqual(rediscovered["id"], device["id"])
+        self.assertEqual(rediscovered["trust"], "review")
+        self.assertEqual(rediscovered["label"], "")
+        self.assertIsNone(rediscovered["ping"])
+        self.assertGreater(rediscovered["first_seen"], device["first_seen"])
+        self.assertFalse(self.request(f"/api/admin/devices/{device['id']}")[1]["device"]["ping_history"])
+        self.assertEqual(self.request("/api/admin/security")[1]["forgotten_devices"][0], archive)
+        historical = self.request(f"/api/admin/reports/{snapshot['scan_history'][0]['id']}")[1]["report"]
+        self.assertEqual(len(historical["devices"][0]["ping_history"]), 1)
+        self.request(f"/api/admin/devices/{device['id']}/forget", {})
+        self.assertEqual(len(self.request("/api/admin/security")[1]["forgotten_devices"]), 2)
+
+    def test_legacy_flag_dates_use_retained_events_without_inventing_a_date(self):
+        device = self.scan()["devices"][0]
+        self.request(f"/api/devices/{device['id']}", {"trust": "flagged"})
+        with self.auth.connect() as db:
+            db.execute("DELETE FROM device_security")
+            at = db.execute("SELECT at FROM network_activity WHERE kind='device_trust'").fetchone()[0]
+        self.assertEqual(self.request("/api/admin/security")[1]["blacklisted_devices"][0]["flagged_at"], at)
+        # Startup upgrades preserve a known legacy timestamp before the event
+        # is eventually pruned from activity history.
+        reopened = DashboardStore(AuthStore(self.path))
+        with self.auth.connect() as db:
+            db.execute("DELETE FROM network_activity WHERE kind='device_trust'")
+        self.assertEqual(reopened.security_snapshot()["blacklisted_devices"][0]["flagged_at"], at)
+        with self.auth.connect() as db:
+            db.execute("DELETE FROM device_security")
+        self.assertIsNone(self.request("/api/admin/security")[1]["blacklisted_devices"][0]["flagged_at"])
+
+    def test_security_and_forget_permissions_csrf_and_invalid_targets(self):
+        device = self.scan()["devices"][0]
+        path = f"/api/admin/devices/{device['id']}/forget"
+        for role in ("guest", "user"):
+            self.assertEqual(self.request("/api/admin/security", role=role)[0], 403)
+            self.assertEqual(self.request(path, {}, role=role)[0], 403)
+        self.assertEqual(self.request(path, {}, csrf=False)[0], 403)
+        self.assertEqual(self.request(path, {"trust": "flagged"})[0], 400)
+        self.assertEqual(self.request("/api/admin/devices/99999/forget", {})[0], 404)
+        self.assertEqual(len(self.request("/api/admin/dashboard")[1]["devices"]), 2)
+
+    def test_forget_waits_for_an_active_network_operation(self):
+        device = self.scan()["devices"][0]
+        self.connectivity.release.clear()
+        self.request(f"/api/devices/{device['id']}/ping", {"count": 4})
+        self.assertEqual(self.request(f"/api/admin/devices/{device['id']}/forget", {})[0], 409)
+        self.assertFalse(self.request("/api/admin/security")[1]["forgotten_devices"])
+        self.connectivity.release.set()
+
     def test_dashboard_also_checks_admin_role(self):
         with self.auth.connect() as db:
             db.execute("INSERT INTO role_permissions VALUES ('user','dashboard.view')")
@@ -380,6 +569,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(self.request("/api/admin/dashboard", role="user")[0], 403)
             self.assertEqual(self.request("/api/admin/devices/1", role="user")[0], 403)
             self.assertEqual(self.request("/api/admin/reports/1", role="user")[0], 403)
+            self.assertEqual(self.request("/api/admin/security", role="user")[0], 403)
         finally:
             with self.auth.connect() as db:
                 db.execute("DELETE FROM role_permissions WHERE role='user' AND permission='dashboard.view'")

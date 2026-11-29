@@ -12,7 +12,7 @@ window.UgnayDashboard = (() => {
   let box = { x: 0, y: 0, width: 1000, height: 430 }, drag = null;
   let suppressMapClick = false;
   let browserSelected = null, browserFilter = "all", browserDetail = null, browserRequest = 0, browserDraft = null;
-  let browserListFingerprint = "", deviceSaving = false, devicePinging = false;
+  let browserListFingerprint = "", deviceSaving = false, devicePinging = false, deviceForgetting = false;
   let testsDetail = null, testsRequest = 0, testsSubmitting = false, reportTests = [];
   let motionEnabled = true;
   try { motionEnabled = localStorage.getItem("ugnay-motion") !== "off"; } catch { /* Storage is optional. */ }
@@ -46,7 +46,7 @@ window.UgnayDashboard = (() => {
   const initials = (value) => value.split(/[\s_.-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]).join("").toUpperCase() || "?";
   const currentDevice = () => data?.devices.find((device) => device.id === selected);
   const mapActionDevice = () => currentDevice() || data?.devices.find((device) => device.id === browserSelected) || data?.devices[0];
-  const canEditDevice = () => ["devices", "security"].includes(currentView) && can("devices.manage");
+  const canEditDevice = () => isAdmin() && ["devices", "security"].includes(currentView) && can("devices.manage");
   const filteredDevices = () => {
     const query = currentView === "devices" ? byId("device-search").value.trim().toLowerCase() : "";
     return (data?.devices || []).filter((device) => `${device.name} ${device.hostname || ""} ${device.ip_address}`.toLowerCase().includes(query));
@@ -92,6 +92,7 @@ window.UgnayDashboard = (() => {
     renderMapDeviceSummary();
     if (view === "tests" && data) { renderTestResult(); loadTestsDetail(); }
     window.UgnayReports.setActive(view === "reports");
+    window.UgnaySecurity.setActive(view === "security");
     document.title = `${view === "map" ? "Network Map" : view[0].toUpperCase() + view.slice(1)} · UGNAY`;
     if (view === "access") context.loadUsers();
   }
@@ -312,11 +313,17 @@ window.UgnayDashboard = (() => {
     if (browserDraft !== device.id) {
       browserDraft = device.id; byId("selected-device-label").value = device.label; byId("selected-device-trust-input").value = device.trust;
     }
-    byId("selected-device-form").hidden = !can("devices.manage");
-    ["selected-device-label", "selected-device-trust-input", "selected-device-save"].forEach((id) => { byId(id).disabled = deviceSaving || !can("devices.manage"); });
+    const editable = isAdmin() && can("devices.manage");
+    byId("selected-device-form").hidden = !editable;
+    byId("selected-device-recognition").hidden = editable;
+    byId("selected-device-read-name").textContent = device.label || device.name;
+    byId("selected-device-read-trust").replaceChildren(trustBadge(device));
+    ["selected-device-label", "selected-device-trust-input", "selected-device-save"].forEach((id) => { byId(id).disabled = deviceSaving || deviceForgetting || !can("devices.manage"); });
     byId("selected-device-save").textContent = deviceSaving ? "Saving…" : "Save changes";
+    byId("device-forget").disabled = data.busy || deviceSaving || devicePinging || deviceForgetting;
+    byId("device-forget").textContent = deviceForgetting ? "Forgetting…" : "Forget device";
     byId("device-run-ping").hidden = !can("network.test");
-    byId("device-run-ping").disabled = data.busy || devicePinging;
+    byId("device-run-ping").disabled = data.busy || devicePinging || deviceForgetting;
     byId("device-run-ping").querySelector("span").textContent = data.testing_device === device.id || devicePinging ? "Testing…" : "Run ping test";
     const history = browserDetail?.id === device.id ? browserDetail.activities : data.activities.filter((item) => item.device_id === device.id);
     byId("selected-device-activity-list").replaceChildren(...activities(history || []));
@@ -539,7 +546,7 @@ window.UgnayDashboard = (() => {
   }
   async function saveBrowserDevice(event) {
     event.preventDefault();
-    if (currentView !== "devices" || !browserDevice() || !can("devices.manage") || deviceSaving) return;
+    if (currentView !== "devices" || !browserDevice() || !can("devices.manage") || deviceSaving || deviceForgetting) return;
     const identifier = browserSelected, session = context.session;
     deviceSaving = true; notify("selected-device-message"); renderSelectedDevice();
     try {
@@ -555,7 +562,7 @@ window.UgnayDashboard = (() => {
     }
   }
   async function pingBrowserDevice() {
-    if (currentView !== "devices" || !browserDevice() || !can("network.test") || data.busy || devicePinging) return;
+    if (currentView !== "devices" || !browserDevice() || !can("network.test") || data.busy || devicePinging || deviceForgetting) return;
     const identifier = browserSelected, session = context.session;
     devicePinging = true; notify("selected-device-message"); renderSelectedDevice();
     try { await context.api(`/api/devices/${identifier}/ping`, { count: 4 }); if (context?.session === session) await context.refresh(); }
@@ -571,12 +578,7 @@ window.UgnayDashboard = (() => {
     window.UgnayReports.render(data, reportTests);
   }
   function renderSecurity() {
-    byId("trust-summary").replaceChildren(...cards(Object.entries(trustNames).map(([key, title]) => [title, String(data.devices.filter((device) => device.trust === key).length)])));
-    byId("security-devices").replaceChildren(...data.devices.map((device) => {
-      const button = node("button", undefined, "security-device"); button.type = "button";
-      button.append(node("strong", device.name), node("small", device.ip_address), trustBadge(device));
-      button.addEventListener("click", () => showProfile(device.id)); return button;
-    }));
+    window.UgnaySecurity.render(data);
   }
 
   const canPanMap = () => currentView === "map" || (currentView === "dashboard" && box.width < (mobileMap.matches ? 420 : 1000) - .01);
@@ -621,6 +623,13 @@ window.UgnayDashboard = (() => {
     byId("devices-go-scan").addEventListener("click", () => selectView("dashboard"));
     byId("selected-device-form").addEventListener("submit", saveBrowserDevice);
     byId("device-run-ping").addEventListener("click", pingBrowserDevice);
+    byId("device-forget").addEventListener("click", async () => {
+      if (currentView !== "devices" || !browserDevice() || !can("devices.manage") || data.busy || deviceSaving || devicePinging || deviceForgetting) return;
+      const identifier = browserSelected, session = context.session;
+      deviceForgetting = true; renderSelectedDevice();
+      try { await window.UgnaySecurity.forgetDevice(identifier, "selected-device-message"); }
+      finally { if (context?.session === session) { deviceForgetting = false; renderSelectedDevice(); } }
+    });
     byId("device-edit-form").addEventListener("submit", async (event) => {
       event.preventDefault(); if (!currentDevice() || !canEditDevice()) return;
       const identifier = selected; byId("save-device").disabled = true;
@@ -682,9 +691,10 @@ window.UgnayDashboard = (() => {
     document.querySelectorAll("[data-view]").forEach((button) => { button.hidden = !canView(button.dataset.view); });
     window.UgnayReports.mount({ ...options, drawReplyChart });
     lastFingerprint = ""; selected = null; data = null; mapPage = 0; collapsed = false;
-    browserSelected = null; browserFilter = "all"; browserDetail = null; browserDraft = null; browserListFingerprint = ""; browserRequest += 1; deviceSaving = devicePinging = false;
+    browserSelected = null; browserFilter = "all"; browserDetail = null; browserDraft = null; browserListFingerprint = ""; browserRequest += 1; deviceSaving = devicePinging = deviceForgetting = false;
     testsDetail = null; testsRequest += 1; testsSubmitting = false; reportTests = [];
-    byId("access-nav").hidden = !can("users.manage");
+    byId("workspace").dataset.role = role;
+    document.querySelectorAll(".sidebar-nav [data-view]").forEach((button) => { button.hidden = !canView(button.dataset.view); });
     byId("account-initials").textContent = initials(context.session.user.username);
     byId("account-menu-email").textContent = context.session.user.email || "Temporary guest account";
     byId("role-badge").textContent = { admin: "Administrator", user: "User", guest: "Guest" }[context.session.user.role];
@@ -695,18 +705,19 @@ window.UgnayDashboard = (() => {
   function reset() {
     endDrag();
     data = null; context = null; lastFingerprint = "";
-    browserSelected = null; browserFilter = "all"; browserDetail = null; browserDraft = null; browserListFingerprint = ""; browserRequest += 1; deviceSaving = devicePinging = false;
+    browserSelected = null; browserFilter = "all"; browserDetail = null; browserDraft = null; browserListFingerprint = ""; browserRequest += 1; deviceSaving = devicePinging = deviceForgetting = false;
     testsDetail = null; testsRequest += 1; testsSubmitting = false; reportTests = [];
     closeProfile(); byId("account-menu").hidden = true;
     window.UgnayReports.reset();
+    window.UgnaySecurity.reset();
     // Do not leave private dashboard data in the page after logout or a role change.
-    ["map-graph", "device-rows", "activity-list", "history-activity", "scan-history-rows", "test-device", "trust-summary", "security-devices", "user-rows", "profile-facts", "profile-name", "profile-ip", "profile-avatar", "profile-trust", "account-menu-email", "permissions-list", "account-email", "session-expiry", "welcome-name", "role-badge"].forEach((id) => byId(id).replaceChildren());
+    ["map-graph", "device-rows", "activity-list", "history-activity", "scan-history-rows", "test-device", "user-rows", "profile-facts", "profile-name", "profile-ip", "profile-avatar", "profile-trust", "account-menu-email", "permissions-list", "account-email", "session-expiry", "welcome-name", "role-badge"].forEach((id) => byId(id).replaceChildren());
     ["test-response-list", "test-chart-plot", "test-chart-legend", "test-reply-data", "test-chart-title", "test-chart-description", "report-test-rows"].forEach((id) => byId(id).replaceChildren());
     ["test-sent", "test-received", "test-loss", "test-average", "test-maximum"].forEach((id) => { byId(id).textContent = "—"; });
     byId("test-response-chart").setAttribute("hidden", ""); byId("report-added-tests").hidden = true; byId("add-test-report").disabled = true;
     byId("test-responses-empty").hidden = byId("test-chart-empty").hidden = false; byId("test-form").reset(); delete byId("test-message").dataset.operation;
     ["workspace-message", "admin-message", "profile-message", "test-message"].forEach((id) => notify(id));
-    ["device-list", "selected-device-name", "selected-device-avatar", "selected-device-ip", "selected-device-trust", "selected-device-facts", "selected-device-measurements", "selected-device-activity-list", "device-chart-plot", "device-latency-legend", "device-reply-data", "device-chart-title", "device-chart-description"].forEach((id) => byId(id).replaceChildren());
+    ["device-list", "selected-device-name", "selected-device-avatar", "selected-device-ip", "selected-device-trust", "selected-device-facts", "selected-device-measurements", "selected-device-activity-list", "device-chart-plot", "device-latency-legend", "device-reply-data", "device-chart-title", "device-chart-description", "selected-device-read-name", "selected-device-read-trust"].forEach((id) => byId(id).replaceChildren());
     byId("selected-device-form").reset(); notify("selected-device-message");
     byId("open-map-device").disabled = true;
     ["map-device-name", "map-device-trust", "map-device-hostname", "map-device-ip", "map-device-mac"].forEach((id) => byId(id).replaceChildren());

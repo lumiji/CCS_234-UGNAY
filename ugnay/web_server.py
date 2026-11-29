@@ -251,6 +251,27 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.lock:
                     state = self.server.network.copy()
                 self.send(200, state)
+            elif path == "/api/dashboard":
+                self.require_workspace()
+                with self.server.lock:
+                    current = self.server.network
+                    state = {key: current[key] for key in ("busy", "operation", "testing_device", "error",
+                             "network", "scanned_at", "metrics", "topology", "scan_history", "test_history")}
+                    state["devices"] = [self.user_device(device) for device in current["devices"]]
+                    state["activities"] = self.user_activities(current["activities"])
+                self.send(200, state)
+            elif re.fullmatch(r"/api/devices/\d+", path):
+                self.require_workspace()
+                identifier = int(path.rsplit("/", 1)[1])
+                with self.server.lock:
+                    if not any(device["id"] == identifier for device in self.server.network["devices"]):
+                        raise AuthError("This device is not in the latest scan.", 404)
+                    device = self.server.dashboard.device_detail(identifier)
+                self.send(200, {"device": self.user_device(device)})
+            elif re.fullmatch(r"/api/reports/\d+", path):
+                self.require_workspace()
+                report = self.server.dashboard.scan_report(int(path.rsplit("/", 1)[1]))
+                self.send(200, {"report": report | {"devices": [self.user_device(device) for device in report["devices"]]}})
             elif re.fullmatch(r"/api/admin/devices/\d+", path):
                 user, _, _ = self.require("dashboard.view")
                 if user["role"] != "admin":
@@ -261,6 +282,11 @@ class Handler(BaseHTTPRequestHandler):
                 if user["role"] != "admin":
                     raise AuthError("Administrator access is required for reports.", 403)
                 self.send(200, {"report": self.server.dashboard.scan_report(int(path.rsplit("/", 1)[1]))})
+            elif path == "/api/admin/security":
+                user, _, _ = self.require("dashboard.view")
+                if user["role"] != "admin":
+                    raise AuthError("Administrator access is required for security records.", 403)
+                self.send(200, self.server.dashboard.security_snapshot())
             elif path == "/api/admin/users":
                 self.require("users.manage")
                 self.send(200, {"users": self.server.auth.list_users()})
@@ -280,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         files = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
                  "/styles.css": ("styles.css", "text/css"), "/app.js": ("app.js", "text/javascript"),
                  "/dashboard.css": ("dashboard.css", "text/css"), "/dashboard.js": ("dashboard.js", "text/javascript"),
-                 "/reports.js": ("reports.js", "text/javascript")}
+                 "/reports.js": ("reports.js", "text/javascript"), "/security.js": ("security.js", "text/javascript")}
         if path in files:
             filename, mime = files[path]
             target = ROOT / "web" / filename
@@ -330,10 +356,30 @@ class Handler(BaseHTTPRequestHandler):
             self.send(202, {"ok": True})
         elif re.fullmatch(r"/api/devices/\d+", path):
             actor, _, _ = self.require("devices.manage", mutation=True)
+            if actor["role"] != "admin":
+                raise AuthError("Administrator access is required to edit device recognition.", 403)
             with self.server.lock:
                 device = self.server.dashboard.update_device(int(path.rsplit("/", 1)[1]), data, actor["username"])
                 self.server.reload_dashboard()
             self.send(200, {"device": device})
+        elif re.fullmatch(r"/api/admin/devices/\d+/forget", path):
+            actor, _, _ = self.require("devices.manage", mutation=True)
+            if actor["role"] != "admin":
+                raise AuthError("Administrator access is required to forget devices.", 403)
+            if data:
+                raise AuthError("Forgetting a device does not accept additional fields.")
+            with self.server.lock:
+                if self.server.network["busy"]:
+                    raise AuthError("Wait for the current scan or ping test to finish before forgetting a device.", 409)
+                self.server.dashboard.forget_device(int(path.split("/")[4]), actor["username"])
+                self.server.reload_dashboard()
+            self.send(200, {"ok": True})
+        elif re.fullmatch(r"/api/admin/users/\d+/delete", path):
+            actor, _, _ = self.require("users.manage", mutation=True)
+            if data:
+                raise AuthError("Deleting an account does not accept additional fields.")
+            self.server.auth.delete_user(actor["id"], int(path.split("/")[4]))
+            self.send(200, {"ok": True})
         elif re.fullmatch(r"/api/admin/users/\d+", path):
             actor, _, _ = self.require("users.manage", mutation=True)
             user = self.server.auth.update_user(actor["id"], int(path.rsplit("/", 1)[1]), data)

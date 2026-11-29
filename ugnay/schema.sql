@@ -76,3 +76,19 @@ CREATE TABLE IF NOT EXISTS network_activity (
     actor TEXT,
     device_id INTEGER REFERENCES discovered_devices(id)
 );
+CREATE TABLE IF NOT EXISTS device_security (
+    device_id INTEGER PRIMARY KEY REFERENCES discovered_devices(id) ON DELETE CASCADE,
+    flagged_at TEXT,
+    forgotten_at TEXT
+);
+CREATE TABLE IF NOT EXISTS forgotten_devices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id INTEGER NOT NULL REFERENCES discovered_devices(id),
+    forgotten_at TEXT NOT NULL,
+    snapshot TEXT NOT NULL
+);
+-- Preserve any known flag date when upgrading an existing installation.
+INSERT OR IGNORE INTO device_security (device_id,flagged_at)
+SELECT d.id,(SELECT a.at FROM network_activity a WHERE a.device_id=d.id
+    AND a.kind='device_trust' AND a.message LIKE '% marked flagged' ORDER BY a.id DESC LIMIT 1)
+FROM discovered_devices d WHERE d.trust='flagged';

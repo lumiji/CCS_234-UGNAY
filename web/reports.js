@@ -50,7 +50,7 @@ window.UgnayReports = (() => {
     const session = context.session, ticket = ++request;
     loading = true; message(); renderView();
     try {
-      const result = await context.api(`/api/admin/reports/${scan}`);
+      const result = await context.api(`${context.readApiPrefix}/reports/${scan}`);
       if (context?.session !== session || ticket !== request || !active || byId("report-scan").value !== scan) return;
       detail = result.report; loading = false; renderView();
     } catch (error) {

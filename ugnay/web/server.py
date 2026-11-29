@@ -14,7 +14,18 @@ import time
 from urllib.parse import urlsplit
 
 from ..domain.models import Device
-from ..paths import DATA_ROOT
+from ..config import (
+    ALLOWED_HOSTS,
+    AUTH_THROTTLE_IDENTIFIER_ATTEMPTS,
+    AUTH_THROTTLE_IP_ATTEMPTS,
+    AUTH_THROTTLE_WINDOW_SECONDS,
+    DATABASE_PATH,
+    MAX_REQUEST_BODY_BYTES,
+    SERVER_HOST,
+    SERVER_PORT,
+    SERVER_PORT_MAX,
+    SERVER_PORT_MIN,
+)
 from ..repositories.auth import AuthError, AuthStore
 from ..repositories.dashboard_store import DashboardStore
 from ..services.connectivity import ConnectivityService
@@ -44,10 +55,11 @@ class WebServer(ThreadingHTTPServer):
 
     def throttle(self, address, identifier):
         now = time.monotonic()
-        keys = ((f"ip:{address}", 30), (f"name:{identifier.lower()[:254]}", 10))
+        keys = ((f"ip:{address}", AUTH_THROTTLE_IP_ATTEMPTS),
+                (f"name:{identifier.lower()[:254]}", AUTH_THROTTLE_IDENTIFIER_ATTEMPTS))
         with self.lock:
             for key in list(self.attempts):
-                while self.attempts[key] and self.attempts[key][0] <= now - 600:
+                while self.attempts[key] and self.attempts[key][0] <= now - AUTH_THROTTLE_WINDOW_SECONDS:
                     self.attempts[key].popleft()
                 if not self.attempts[key]:
                     del self.attempts[key]
@@ -162,7 +174,7 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def check_host(self):
         port = self.server.server_port
-        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+        if self.headers.get("Host") not in {f"{host}:{port}" for host in ALLOWED_HOSTS}:
             raise AuthError("This application accepts local requests only.", 403)
 
     def token(self):
@@ -190,7 +202,7 @@ class RequestHandler(BaseHTTPRequestHandler):
     def body(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 16384:
+            if not 0 < length <= MAX_REQUEST_BODY_BYTES:
                 raise AuthError("Request is too large or empty.", 413)
             raw = self.rfile.read(length)
             if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
@@ -230,8 +242,8 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description="UGNAY local web interface")
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--database", type=Path, default=DATA_ROOT / "ugnay.sqlite3")
+    parser.add_argument("--port", type=int, default=SERVER_PORT)
+    parser.add_argument("--database", type=Path, default=DATABASE_PATH)
     parser.add_argument("--create-admin", action="store_true", help="Create an administrator interactively")
     parser.add_argument("--reset-password", metavar="USERNAME", help="Reset a local account password interactively")
     args = parser.parse_args()
@@ -251,11 +263,11 @@ def main():
         except AuthError as error:
             parser.exit(1, f"{error}\n")
         return
-    if not 1 <= args.port <= 65535:
-        parser.error("Port must be between 1 and 65535.")
+    if not SERVER_PORT_MIN <= args.port <= SERVER_PORT_MAX:
+        parser.error(f"Port must be between {SERVER_PORT_MIN} and {SERVER_PORT_MAX}.")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    with WebServer(("127.0.0.1", args.port), args.database) as server:
-        print(f"UGNAY is running at http://127.0.0.1:{server.server_port}", flush=True)
+    with WebServer((SERVER_HOST, args.port), args.database) as server:
+        print(f"UGNAY is running at http://{SERVER_HOST}:{server.server_port}", flush=True)
         print("Press Ctrl+C to stop. Use --create-admin to create an administrator.", flush=True)
         try:
             server.serve_forever()

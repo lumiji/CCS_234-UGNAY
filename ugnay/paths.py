@@ -1,13 +1,12 @@
-"""Stable filesystem locations used by the web application."""
+"""Compatibility aliases; new code should import settings from ``ugnay.config``."""
 
-from pathlib import Path
+from .config import (
+    DATA_DIR as DATA_ROOT,
+    ICMP_PROBE_HELPER,
+    ICONS_DIR as ICONS_ROOT,
+    PROJECT_ROOT,
+    SCHEMA_PATH,
+    STATIC_DIR as WEB_ROOT,
+    WINDOWS_NETWORK_HELPER,
+)
 
-
-PACKAGE_ROOT = Path(__file__).resolve().parent
-PROJECT_ROOT = PACKAGE_ROOT.parent
-DATA_ROOT = PROJECT_ROOT / "data"
-WEB_ROOT = PROJECT_ROOT / "web"
-ICONS_ROOT = PROJECT_ROOT / "icons"
-SCHEMA_PATH = PACKAGE_ROOT / "repositories" / "schema.sql"
-WINDOWS_NETWORK_HELPER = PACKAGE_ROOT / "platform" / "windows_network.py"
-ICMP_PROBE_HELPER = PACKAGE_ROOT / "platform" / "icmp_probe.py"

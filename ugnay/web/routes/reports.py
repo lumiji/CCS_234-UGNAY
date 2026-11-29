@@ -3,7 +3,7 @@
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from ...paths import ICONS_ROOT
+from ...config import PDF_LOGO_PATH
 from ...repositories.auth import AuthError
 from ...services.pdf_export import generate_pdf
 
@@ -30,11 +30,6 @@ def _snapshot(scan_report, selected_device_id=None):
             "selected_device_ip": selected_ip, "devices": devices}
 
 
-def _logo_path():
-    matches = sorted(ICONS_ROOT.rglob("ugnay_logo_darkblue.png")) if ICONS_ROOT.is_dir() else []
-    return matches[0] if matches else None
-
-
 def _require_admin(handler):
     user, _, _ = handler.require("dashboard.view")
     if user["role"] != "admin":
@@ -59,7 +54,7 @@ def get(handler, path):
             raise AuthError("Invalid selected device.", 400)
         report = handler.server.dashboard.scan_report(scan_id)
         pdf_bytes = generate_pdf(_snapshot(report, int(selected) if selected is not None else None),
-                                 logo_path=_logo_path())
+                                 logo_path=PDF_LOGO_PATH if PDF_LOGO_PATH.is_file() else None)
         handler.send(200, pdf_bytes, "application/pdf",
                      download_name=f"UGNAY_Network_Health_Report_Scan{scan_id}.pdf")
         return True

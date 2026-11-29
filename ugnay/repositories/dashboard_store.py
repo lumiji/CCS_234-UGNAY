@@ -6,6 +6,16 @@ from datetime import datetime, timezone
 import json
 
 from .auth import AuthError
+from ..config import (
+    ACTIVITY_FEED_LIMIT,
+    DEVICE_ACTIVITY_LIMIT,
+    DEVICE_PING_HISTORY_LIMIT,
+    NETWORK_ACTIVITY_RETENTION,
+    PING_TEST_RETENTION,
+    SCAN_HISTORY_LIMIT,
+    SCAN_RETENTION,
+    TEST_HISTORY_LIMIT,
+)
 
 
 def timestamp(value=None):
@@ -26,7 +36,7 @@ class DashboardStore:
         """ Record a network activity event in the database, keeping only the most recent 1,000 entries. """
         db.execute("INSERT INTO network_activity (at,kind,message,actor,device_id) VALUES (?,?,?,?,?)",
                    (timestamp(), kind, message, actor, device_id))
-        db.execute("DELETE FROM network_activity WHERE id NOT IN (SELECT id FROM network_activity ORDER BY id DESC LIMIT 1000)")
+        db.execute(f"DELETE FROM network_activity WHERE id NOT IN (SELECT id FROM network_activity ORDER BY id DESC LIMIT {NETWORK_ACTIVITY_RETENTION})")
 
     def activity(self, kind, message, actor=None, device_id=None):
         with self.auth.connect() as db:
@@ -66,7 +76,7 @@ class DashboardStore:
             snapshot = {"network": {"local_ip": result.network.local_ip, "subnet": subnet}, "device_ids": device_ids, "scanned_at": at}
             db.execute("INSERT INTO network_scans (scanned_at,subnet,snapshot) VALUES (?,?,?)", (at, subnet, json.dumps(snapshot)))
             self._activity(db, "scan_completed", f"Scan completed · {len(device_ids)} responding devices", actor)
-            db.execute("DELETE FROM network_scans WHERE id NOT IN (SELECT id FROM network_scans ORDER BY id DESC LIMIT 100)")
+            db.execute(f"DELETE FROM network_scans WHERE id NOT IN (SELECT id FROM network_scans ORDER BY id DESC LIMIT {SCAN_RETENTION})")
 
     @staticmethod
     def _device(db, row):
@@ -91,17 +101,17 @@ class DashboardStore:
                     WHERE d.id=? AND s.forgotten_at IS NULL""", (identifier,)).fetchone()
                 if row:
                     devices.append(self._device(db, row))
-            activity = [dict(row) for row in db.execute("SELECT * FROM network_activity ORDER BY id DESC LIMIT 50")]
+            activity = [dict(row) for row in db.execute(f"SELECT * FROM network_activity ORDER BY id DESC LIMIT {ACTIVITY_FEED_LIMIT}")]
             history = []
-            for row in db.execute("SELECT id,scanned_at,subnet,snapshot FROM network_scans ORDER BY id DESC LIMIT 30"):
+            for row in db.execute(f"SELECT id,scanned_at,subnet,snapshot FROM network_scans ORDER BY id DESC LIMIT {SCAN_HISTORY_LIMIT}"):
                 history.append({"id": row["id"], "scanned_at": row["scanned_at"], "subnet": row["subnet"],
                                 "device_count": len(json.loads(row["snapshot"])["device_ids"])})
             tests = [{"id": row["id"], "device_id": row["device_id"], "name": row["label"] or row["hostname"] or row["ip_address"],
                       "ip_address": row["ip_address"], **json.loads(row["result"])} for row in db.execute(
-                """SELECT p.*,d.label,d.hostname,d.ip_address FROM device_ping_tests p
+                f"""SELECT p.*,d.label,d.hostname,d.ip_address FROM device_ping_tests p
                 JOIN discovered_devices d ON p.device_id=d.id LEFT JOIN device_security s ON s.device_id=d.id
                 WHERE s.forgotten_at IS NULL AND julianday(p.tested_at)>=julianday(d.first_seen)
-                ORDER BY p.id DESC LIMIT 30""")]
+                ORDER BY p.id DESC LIMIT {TEST_HISTORY_LIMIT}""")]
         replies = [reply for device in devices if device["ping"] for reply in device["ping"]["replies"]]
         responded = [reply["latency_ms"] for reply in replies if reply["latency_ms"] is not None]
         return {"network": saved["network"], "scanned_at": saved["scanned_at"], "devices": devices,
@@ -127,10 +137,10 @@ class DashboardStore:
                 raise AuthError("Device not found.", 404)
             device = self._device(db, row)
             device["activities"] = [dict(item) for item in db.execute(
-                "SELECT * FROM network_activity WHERE device_id=? ORDER BY id DESC LIMIT 20", (identifier,))]
+                f"SELECT * FROM network_activity WHERE device_id=? ORDER BY id DESC LIMIT {DEVICE_ACTIVITY_LIMIT}", (identifier,))]
             device["ping_history"] = [{"id": item["id"], **json.loads(item["result"])} for item in db.execute(
-                """SELECT id,result FROM device_ping_tests WHERE device_id=?
-                    AND julianday(tested_at)>=julianday(?) ORDER BY id DESC LIMIT 3""", (identifier, row["first_seen"]))]
+                f"""SELECT id,result FROM device_ping_tests WHERE device_id=?
+                    AND julianday(tested_at)>=julianday(?) ORDER BY id DESC LIMIT {DEVICE_PING_HISTORY_LIMIT}""", (identifier, row["first_seen"]))]
         return device
 
     def scan_report(self, identifier):
@@ -241,4 +251,4 @@ class DashboardStore:
         with self.auth.connect() as db:
             db.execute("INSERT INTO device_ping_tests (device_id,tested_at,result) VALUES (?,?,?)", (identifier, value["tested_at"], json.dumps(value)))
             self._activity(db, "ping_completed", f"Ping test completed · {result.ip_address} · {result.packet_loss_percent:g}% loss", actor, identifier)
-            db.execute("DELETE FROM device_ping_tests WHERE id NOT IN (SELECT id FROM device_ping_tests ORDER BY id DESC LIMIT 1000)")
+            db.execute(f"DELETE FROM device_ping_tests WHERE id NOT IN (SELECT id FROM device_ping_tests ORDER BY id DESC LIMIT {PING_TEST_RETENTION})")

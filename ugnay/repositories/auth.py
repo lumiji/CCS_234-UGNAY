@@ -17,7 +17,13 @@ import secrets
 import sqlite3
 import time
 
-from ..paths import SCHEMA_PATH
+from ..config import (
+    GUEST_SESSION_SECONDS,
+    PASSWORD_PBKDF2_ITERATIONS,
+    REMEMBERED_SESSION_SECONDS,
+    SCHEMA_PATH,
+    STANDARD_SESSION_SECONDS,
+)
 
 
 class AuthError(ValueError):
@@ -33,8 +39,8 @@ class AuthError(ValueError):
 def password_hash(password):
     """Hash a password using PBKDF2 with SHA-256 and a random salt."""
     salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600_000)
-    return f"pbkdf2_sha256$600000${salt}${digest.hex()}"
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), PASSWORD_PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PASSWORD_PBKDF2_ITERATIONS}${salt}${digest.hex()}"
 
 
 def password_matches(password, encoded):
@@ -187,13 +193,14 @@ class AuthStore:
             db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
             db.execute("DELETE FROM users WHERE role='guest' AND expires_at<=?", (now,))
             cursor = db.execute("INSERT INTO users (username,role,created_at,expires_at) VALUES (?,'guest',?,?)",
-                                (f"{name}-{secrets.token_hex(4)}", now, now + 7200))
+                                (f"{name}-{secrets.token_hex(4)}", now, now + GUEST_SESSION_SECONDS))
             return self.public_user(db.execute("SELECT * FROM users WHERE id=?", (cursor.lastrowid,)).fetchone(), db)
 
     def new_session(self, user, remember=False):
         """Create a new session for a user and return the session token, CSRF token, and lifetime."""
         now = int(time.time())
-        lifetime = 7200 if user["role"] == "guest" else (30 * 86400 if remember else 8 * 3600)
+        lifetime = (GUEST_SESSION_SECONDS if user["role"] == "guest" else
+                    (REMEMBERED_SESSION_SECONDS if remember else STANDARD_SESSION_SECONDS))
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))

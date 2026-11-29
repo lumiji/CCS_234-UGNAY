@@ -2,7 +2,7 @@
 
 import re
 
-from ...paths import WEB_ROOT
+from ...config import STATIC_DIR
 from ...repositories.auth import AuthError
 
 
@@ -26,9 +26,9 @@ _MIMES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
 def get(handler, path):
     if path in _FILES:
         filename, mime = _FILES[path]
-        target = WEB_ROOT / filename
+        target = STATIC_DIR / filename
     elif re.fullmatch(r"/assets/[a-zA-Z0-9_.-]+\.(svg|png|jpg|jpeg|webp|ico)", path):
-        target, mime = WEB_ROOT / path.lstrip("/"), _MIMES["." + path.rsplit(".", 1)[1].lower()]
+        target, mime = STATIC_DIR / path.lstrip("/"), _MIMES["." + path.rsplit(".", 1)[1].lower()]
     elif path.startswith("/api/"):
         return False
     else:

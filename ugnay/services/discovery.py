@@ -21,7 +21,7 @@ from math import isfinite
 import subprocess
 import sys
 from ..domain.models import Device, DiscoveryResult, NetworkInfo
-from ..paths import ICMP_PROBE_HELPER, WINDOWS_NETWORK_HELPER
+from ..config import ICMP_PROBE_HELPER, WINDOWS_NETWORK_HELPER
 
 
 # Path to the helper responsible for retrieving Windows network adapter metadata.

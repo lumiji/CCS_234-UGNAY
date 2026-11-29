@@ -256,6 +256,19 @@ async function updateUser(id, changes) {
   catch (error) { message("admin-message", error.message); await loadUsers(); }
 }
 
+async function deleteUser(user) {
+  if (!window.confirm(`Delete ${user.username}'s account permanently? This cannot be undone and will end their active sessions.`)) return;
+  message("admin-message");
+  try {
+    await api(`/api/admin/users/${user.id}/delete`, {});
+    await loadUsers();
+    message("admin-message", "Account deleted. Its active sessions have ended.", true);
+  } catch (error) {
+    message("admin-message", error.message);
+    await loadUsers();
+  }
+}
+
 async function loadUsers() {
   const session = state.session;
   if (!session?.user.permissions.includes("users.manage")) return;
@@ -356,6 +369,18 @@ async function loadUsers() {
         });
         actions.append(reset);
       }
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "danger-button";
+      remove.textContent = "Delete account";
+      remove.disabled = isSelf;
+      remove.setAttribute("aria-label", `Delete account ${user.username}`);
+      remove.addEventListener("click", async () => {
+        remove.disabled = true;
+        try { await deleteUser(user); } finally { remove.disabled = false; }
+      });
+      actions.append(remove);
 
       actionsCell.append(actions);
       row.append(nameCell, roleCell, statusCell, actionsCell);

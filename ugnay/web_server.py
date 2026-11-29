@@ -371,6 +371,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.dashboard.forget_device(int(path.split("/")[4]), actor["username"])
                 self.server.reload_dashboard()
             self.send(200, {"ok": True})
+        elif re.fullmatch(r"/api/admin/users/\d+/delete", path):
+            actor, _, _ = self.require("users.manage", mutation=True)
+            if data:
+                raise AuthError("Deleting an account does not accept additional fields.")
+            self.server.auth.delete_user(actor["id"], int(path.split("/")[4]))
+            self.send(200, {"ok": True})
         elif re.fullmatch(r"/api/admin/users/\d+", path):
             actor, _, _ = self.require("users.manage", mutation=True)
             user = self.server.auth.update_user(actor["id"], int(path.rsplit("/", 1)[1]), data)

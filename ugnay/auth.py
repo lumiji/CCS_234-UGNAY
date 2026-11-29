@@ -288,6 +288,26 @@ class AuthStore:
             ).fetchone()
             return self.public_user(updated_user, db)
 
+    def delete_user(self, actor_id, user_id):
+        """Permanently remove an account and all of its sessions."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            actor = db.execute("SELECT role, active, approved FROM users WHERE id=?", (actor_id,)).fetchone()
+            if not actor or actor["role"] != "admin" or not actor["active"] or not actor["approved"]:
+                raise AuthError("An approved, active administrator is required.", 403)
+            row = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if not row:
+                raise AuthError("Account not found.", 404)
+            if user_id == actor_id:
+                raise AuthError("You cannot delete your own administrator account.")
+            if row["role"] == "admin" and row["active"] and row["approved"]:
+                admin_count = db.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1 AND approved=1").fetchone()[0]
+                if admin_count <= 1:
+                    raise AuthError("At least one active administrator is required.")
+            # Network observations are retained: their activity actor is text,
+            # rather than a foreign key to this account.
+            db.execute("DELETE FROM users WHERE id=?", (user_id,))
+
     def reset_password(self, identifier, password):
         validate_password(password)
         with self.connect() as db:

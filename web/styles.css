@@ -93,6 +93,7 @@ body.authenticated .scene { opacity: .75; }
 .role-badge { text-transform: capitalize; font-size: 14px; border: 1px solid #a6c4db80; padding: 5px 12px; border-radius: 20px; background: #29496480; }
 .secondary-button { background: #fff; color: var(--blue); border: 1px solid var(--border); border-radius: 7px; min-height: 40px; padding: 7px 14px; font-size: 14px; }
 .secondary-button:hover:not(:disabled) { background: #eff5fb; }
+.danger-button { background: #fff; color: #b42332; border: 1px solid #d75a68; border-radius: 7px; min-height: 40px; padding: 7px 14px; font-size: 14px; }.danger-button:hover:not(:disabled) { background: #fff0f1; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; }
 .workspace-card { background: #fff; border-radius: 22px; padding: 28px; min-width: 0; box-shadow: 0 10px 25px #08172b20; }
 .workspace-card h2, dialog h2 { font-size: 24px; font-weight: 600; letter-spacing: -.5px; margin-bottom: 14px; }

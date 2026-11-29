@@ -40,6 +40,8 @@ class WebAuthTests(unittest.TestCase):
         cls.auth = cls.server.auth
         cls.admin = cls.auth.create_user("administrator", "admin@example.test", PASSWORD, "admin")
         cls.user = cls.auth.create_user("regular", "user@example.test", PASSWORD)
+        with cls.auth.connect() as db:
+            db.execute("UPDATE users SET approved=1 WHERE id=?", (cls.user["id"],))
 
     @classmethod
     def tearDownClass(cls):
@@ -94,7 +96,24 @@ class WebAuthTests(unittest.TestCase):
         status, result, _ = self.request("/api/signup", {"username": "newperson", "email": "new@example.test", "password": PASSWORD, "confirm_password": PASSWORD, "role": "admin"})
         self.assertEqual(status, 200)
         self.assertEqual(result["user"]["role"], "user")
+        self.assertEqual(result["user"]["status"], "pending")
         self.assertEqual(self.request("/api/admin/users")[0], 403)
+
+    def test_approved_user_can_open_shared_workspace_but_guest_cannot(self):
+        self.login()
+        self.assertEqual(self.request("/api/network/scan", {})[0], 202)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            _, dashboard, _ = self.request("/api/dashboard")
+            if not dashboard["busy"]:
+                break
+            time.sleep(.01)
+        self.assertFalse(dashboard["busy"])
+        self.assertEqual(self.request(f"/api/devices/{dashboard['devices'][0]['id']}")[0], 200)
+        self.assertEqual(self.request(f"/api/reports/{dashboard['scan_history'][0]['id']}")[0], 200)
+        self.request("/api/logout", {})
+        self.request("/api/guest", {"username": "visitor"})
+        self.assertEqual(self.request("/api/dashboard")[0], 403)
 
     def test_signup_validation_and_duplicates(self):
         base = {"username": "regular", "email": "user@example.test", "password": PASSWORD, "confirm_password": PASSWORD}
@@ -191,6 +210,7 @@ class WebAuthTests(unittest.TestCase):
         token, _, _ = self.auth.new_session(target)
         self.login("administrator")
         self.assertEqual(self.request("/api/admin/users")[0], 200)
+        self.assertEqual(self.request(f"/api/admin/users/{target['id']}", {"approved": True})[0], 200)
         self.assertEqual(self.request(f"/api/admin/users/{target['id']}", {"role": "admin"})[0], 200)
         with self.assertRaises(AuthError):
             self.auth.session(token)

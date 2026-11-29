@@ -1,6 +1,6 @@
 "use strict";
 
-// Administrator-only map and reporting, backed by /api/admin/dashboard.
+// Shared dashboard workspace; administrator-only controls remain server-enforced.
 window.UgnayDashboard = (() => {
   const byId = (id) => document.getElementById(id);
   const NS = "http://www.w3.org/2000/svg";
@@ -36,6 +36,10 @@ window.UgnayDashboard = (() => {
     element.classList.toggle("success", success);
   }
   const can = (permission) => context?.session.user.permissions.includes(permission);
+  const isAdmin = () => context?.session.user.role === "admin";
+  const commonViews = ["dashboard", "devices", "tests", "reports"];
+  const canView = (view) => commonViews.includes(view) || isAdmin() && ["map", "history", "security", "settings", "access"].includes(view);
+  const readPrefix = () => isAdmin() ? "/api/admin" : "/api";
   const date = (value) => value ? new Date(value).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "Never";
   const latency = (value) => value == null ? "—" : `${value.toFixed(1)} ms`;
   const loss = (value) => value == null ? "—" : `${Number(value.toFixed(1))}%`;
@@ -59,7 +63,7 @@ window.UgnayDashboard = (() => {
   reducedMotion.addEventListener("change", syncMotion);
 
   function selectView(view) {
-    if (context?.session.user.role !== "admin") return;
+    if (!canView(view)) return;
     if (view === "access" && !can("users.manage")) return;
     currentView = view;
     byId("workspace").dataset.view = view;
@@ -101,7 +105,7 @@ window.UgnayDashboard = (() => {
   }
 
   function render(next) {
-    if (context?.session.user.role !== "admin") return;
+    if (!canView("dashboard")) return;
     data = next;
     byId("local-ip").textContent = data.network?.local_ip || "Not detected";
     byId("network-subnet").textContent = data.network?.subnet || "Not detected";
@@ -275,7 +279,7 @@ window.UgnayDashboard = (() => {
     if (currentView !== "devices" || browserSelected === null || !context) return;
     const identifier = browserSelected, session = context.session, request = ++browserRequest;
     try {
-      const result = await context.api(`/api/admin/devices/${identifier}`);
+      const result = await context.api(`${readPrefix()}/devices/${identifier}`);
       if (context?.session !== session || currentView !== "devices" || browserSelected !== identifier || request !== browserRequest) return;
       browserDetail = result.device; renderSelectedDevice();
     } catch (error) {
@@ -474,7 +478,7 @@ window.UgnayDashboard = (() => {
     if (currentView !== "tests" || !device || !context) return;
     const identifier = device.id, session = context.session, request = ++testsRequest;
     try {
-      const result = await context.api(`/api/admin/devices/${identifier}`);
+      const result = await context.api(`${readPrefix()}/devices/${identifier}`);
       if (context?.session !== session || currentView !== "tests" || testsDevice()?.id !== identifier || request !== testsRequest) return;
       testsDetail = result.device; renderTestResult();
     } catch (error) {
@@ -670,10 +674,12 @@ window.UgnayDashboard = (() => {
   }
 
   function mount(options) {
-    if (options.session.user.role !== "admin" || !options.session.user.permissions.includes("dashboard.view")) {
-      throw new Error("Administrator access is required for this dashboard.");
+    const role = options.session.user.role;
+    if (!((role === "admin" && options.session.user.permissions.includes("dashboard.view")) || (role === "user" && options.session.user.permissions.includes("network.view")))) {
+      throw new Error("An approved user account is required for this dashboard.");
     }
     context = options; if (!initialized) initialize();
+    document.querySelectorAll("[data-view]").forEach((button) => { button.hidden = !canView(button.dataset.view); });
     window.UgnayReports.mount({ ...options, drawReplyChart });
     lastFingerprint = ""; selected = null; data = null; mapPage = 0; collapsed = false;
     browserSelected = null; browserFilter = "all"; browserDetail = null; browserDraft = null; browserListFingerprint = ""; browserRequest += 1; deviceSaving = devicePinging = false;

@@ -1,4 +1,12 @@
-"""SQLite accounts and opaque, revocable sessions for the local web app."""
+"""Authentication Account and Management module for UGNAY."""
+
+"""handles user registration, login authentication, guest access,
+account management, and session security using an SQLite database.
+
+It supports three account roles:
+    - admin: Administrator with account management privileges.
+    - user: Regular registered user whose account requires approval.
+    - guest: Temporary visitor account with limited access. """
 
 from contextlib import contextmanager
 import hashlib
@@ -11,18 +19,24 @@ import time
 
 
 class AuthError(ValueError):
+    """
+    Represents an authentication or account management error. Status attribute stores the corresponding HTTP status code
+    so UGNAY can return an appropriate response.
+    """
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
 
 
 def password_hash(password):
+    """Hash a password using PBKDF2 with SHA-256 and a random salt."""
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600_000)
     return f"pbkdf2_sha256$600000${salt}${digest.hex()}"
 
 
 def password_matches(password, encoded):
+    """Check if a password matches the stored hash."""
     try:
         algorithm, rounds, salt, expected = encoded.split("$")
         if algorithm != "pbkdf2_sha256":
@@ -34,11 +48,13 @@ def password_matches(password, encoded):
 
 
 def validate_password(password):
+    """Validate the format and strength of a password."""
     if not isinstance(password, str) or not 12 <= len(password) <= 128:
         raise AuthError("Use a password between 12 and 128 characters.")
 
 
 class AuthStore:
+    """Manages user accounts and authentication using an SQLite database."""
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -173,6 +189,7 @@ class AuthStore:
             return self.public_user(db.execute("SELECT * FROM users WHERE id=?", (cursor.lastrowid,)).fetchone(), db)
 
     def new_session(self, user, remember=False):
+        """Create a new session for a user and return the session token, CSRF token, and lifetime."""
         now = int(time.time())
         lifetime = 7200 if user["role"] == "guest" else (30 * 86400 if remember else 8 * 3600)
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)

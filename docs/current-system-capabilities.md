@@ -12,6 +12,12 @@ This document describes the current web system. The legacy Tkinter desktop path
 (`python main.py --desktop`) is separate and should not be treated as the source
 of truth for the web application's roles, approval flow, or PDF export.
 
+> **Refactor note:** the repository is currently being moved into `domain`,
+> `services`, and `repositories` folders. The capability descriptions below
+> describe the intended web system. Before running it after the move, update the
+> imports in `ugnay/web_server.py` and the helper/script paths in
+> `ugnay/services/discovery.py`; they still reference the pre-refactor locations.
+
 ## Minimum requirements coverage
 
 | Required feature | Current status | Delivered behavior |
@@ -202,11 +208,11 @@ python main.py
 | Area | Current source location |
 | --- | --- |
 | Web server and routes | `ugnay/web_server.py` |
-| Accounts, roles, and sessions | `ugnay/auth.py`, `ugnay/schema.sql` |
-| Persisted dashboard data | `ugnay/dashboard_store.py` |
+| Accounts, roles, and sessions | `ugnay/repositories/auth.py`, `ugnay/schema.sql` |
+| Persisted dashboard data | `ugnay/repositories/dashboard_store.py` |
 | Domain models | `ugnay/domain/models.py` |
 | Network discovery | `ugnay/services/discovery.py`, `ugnay/windows_network.py`, `ugnay/icmp_probe.py` |
-| Ping testing | `ugnay/connectivity.py` |
-| PDF generation | `ugnay/pdf_export.py` |
+| Ping testing | `ugnay/services/connectivity.py` |
+| PDF generation | `ugnay/services/pdf_export.py` |
 | Browser shell and feature scripts | `web/index.html`, `web/app.js`, `web/dashboard.js`, `web/reports.js`, `web/security.js` |
 | Browser styles and assets | `web/styles.css`, `web/dashboard.css`, `web/assets/` |

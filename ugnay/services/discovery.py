@@ -1,6 +1,6 @@
 
 """
-Network discovery service for UGNAY.
+Member 1 Implementation: Network discovery service for UGNAY.
 
 This module detects the computer's active local IPv4 network and
 discovers devices within a specified subnet using ICMP ping requests.

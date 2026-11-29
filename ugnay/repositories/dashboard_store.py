@@ -1,7 +1,5 @@
-"""Persistent discovery snapshots, administrator trust decisions, and measurements.
-
-Device identity is scoped to the scanned subnet and IP. ICMP does not establish
-hardware identity or physical topology; trust here is an administrator label.
+"""UGNAY's dashboard and network-record management layer, using SQLite for persistence.
+This module provides a simple interface for storing and retrieving network scans,
 """
 
 from datetime import datetime, timezone
@@ -16,11 +14,16 @@ def timestamp(value=None):
 
 
 class DashboardStore:
+    """ Manage persistent network data used by the UGNAY dashboard.
+
+    The authentication store provides the SQLite connection, while this
+    class handles network scans, devices, activity logs, and ping records. """
     def __init__(self, auth):
         self.auth = auth
 
     @staticmethod
     def _activity(db, kind, message, actor=None, device_id=None):
+        """ Record a network activity event in the database, keeping only the most recent 1,000 entries. """
         db.execute("INSERT INTO network_activity (at,kind,message,actor,device_id) VALUES (?,?,?,?,?)",
                    (timestamp(), kind, message, actor, device_id))
         db.execute("DELETE FROM network_activity WHERE id NOT IN (SELECT id FROM network_activity ORDER BY id DESC LIMIT 1000)")
@@ -67,6 +70,7 @@ class DashboardStore:
 
     @staticmethod
     def _device(db, row):
+        """ Return a dictionary representing a device, including its most recent ping result and status. """
         device = dict(row)
         latest = db.execute("""SELECT result FROM device_ping_tests WHERE device_id=?
             AND julianday(tested_at)>=julianday(?) ORDER BY id DESC LIMIT 1""", (device["id"], device["first_seen"])).fetchone()
@@ -77,6 +81,7 @@ class DashboardStore:
         return device
 
     def snapshot(self):
+        """ Return the most recent network scan, including devices, activity, and metrics. """
         with self.auth.connect() as db:
             scan = db.execute("SELECT snapshot FROM network_scans ORDER BY id DESC LIMIT 1").fetchone()
             saved = json.loads(scan[0]) if scan else {"network": None, "device_ids": [], "scanned_at": None}
@@ -107,6 +112,7 @@ class DashboardStore:
                 "activities": activity, "scan_history": history, "test_history": tests}
 
     def get_device(self, identifier):
+        """Return a device's current details, including its most recent ping result and status."""
         with self.auth.connect() as db:
             row = db.execute("SELECT * FROM discovered_devices WHERE id=?", (identifier,)).fetchone()
             if not row:

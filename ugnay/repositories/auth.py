@@ -1,4 +1,12 @@
-"""SQLite accounts and opaque, revocable sessions for the local web app."""
+"""Authentication Account and Management module for UGNAY."""
+
+"""handles user registration, login authentication, guest access,
+account management, and session security using an SQLite database.
+
+It supports three account roles:
+    - admin: Administrator with account management privileges.
+    - user: Regular registered user whose account requires approval.
+    - guest: Temporary visitor account with limited access. """
 
 from contextlib import contextmanager
 import hashlib
@@ -9,20 +17,34 @@ import secrets
 import sqlite3
 import time
 
+from ..config import (
+    GUEST_SESSION_SECONDS,
+    PASSWORD_PBKDF2_ITERATIONS,
+    REMEMBERED_SESSION_SECONDS,
+    SCHEMA_RESOURCE,
+    STANDARD_SESSION_SECONDS,
+)
+
 
 class AuthError(ValueError):
+    """
+    Represents an authentication or account management error. Status attribute stores the corresponding HTTP status code
+    so UGNAY can return an appropriate response.
+    """
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
 
 
 def password_hash(password):
+    """Hash a password using PBKDF2 with SHA-256 and a random salt."""
     salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600_000)
-    return f"pbkdf2_sha256$600000${salt}${digest.hex()}"
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), PASSWORD_PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PASSWORD_PBKDF2_ITERATIONS}${salt}${digest.hex()}"
 
 
 def password_matches(password, encoded):
+    """Check if a password matches the stored hash."""
     try:
         algorithm, rounds, salt, expected = encoded.split("$")
         if algorithm != "pbkdf2_sha256":
@@ -34,11 +56,13 @@ def password_matches(password, encoded):
 
 
 def validate_password(password):
+    """Validate the format and strength of a password."""
     if not isinstance(password, str) or not 12 <= len(password) <= 128:
         raise AuthError("Use a password between 12 and 128 characters.")
 
 
 class AuthStore:
+    """Manages user accounts and authentication using an SQLite database."""
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +70,7 @@ class AuthStore:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(
-                Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+                SCHEMA_RESOURCE.read_text(encoding="utf-8")
             )
 
             db.execute("BEGIN IMMEDIATE")
@@ -59,6 +83,12 @@ class AuthStore:
                     "NOT NULL DEFAULT 0 CHECK (approved IN (0, 1))"
                 )
                 db.execute("UPDATE users SET approved = 1")
+
+            device_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(discovered_devices)")
+            }
+            if "mac_address" not in device_columns:
+                db.execute("ALTER TABLE discovered_devices ADD COLUMN mac_address TEXT")
 
         self.dummy_hash = password_hash(secrets.token_urlsafe(24))
 
@@ -169,12 +199,14 @@ class AuthStore:
             db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))
             db.execute("DELETE FROM users WHERE role='guest' AND expires_at<=?", (now,))
             cursor = db.execute("INSERT INTO users (username,role,created_at,expires_at) VALUES (?,'guest',?,?)",
-                                (f"{name}-{secrets.token_hex(4)}", now, now + 7200))
+                                (f"{name}-{secrets.token_hex(4)}", now, now + GUEST_SESSION_SECONDS))
             return self.public_user(db.execute("SELECT * FROM users WHERE id=?", (cursor.lastrowid,)).fetchone(), db)
 
     def new_session(self, user, remember=False):
+        """Create a new session for a user and return the session token, CSRF token, and lifetime."""
         now = int(time.time())
-        lifetime = 7200 if user["role"] == "guest" else (30 * 86400 if remember else 8 * 3600)
+        lifetime = (GUEST_SESSION_SECONDS if user["role"] == "guest" else
+                    (REMEMBERED_SESSION_SECONDS if remember else STANDARD_SESSION_SECONDS))
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with self.connect() as db:
             db.execute("DELETE FROM sessions WHERE expires_at<=?", (now,))

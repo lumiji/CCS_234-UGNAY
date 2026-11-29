@@ -1,3 +1,5 @@
+" Member 3 Implementation: PDF report generation for UGNAY."
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -617,6 +619,7 @@ def _page_one(
         ("Last scan response", _dt(
             selected.get("last_scan_response")
         ), 250, 604),
+        ("MAC address", selected.get("mac_address") or "Not available", 446, 604),
     ]
 
     for label, value, x, y in fields:

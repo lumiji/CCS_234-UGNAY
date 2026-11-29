@@ -1,6 +1,6 @@
 """One isolated Windows ICMP probe, without starting PowerShell.
 
-Executed with ``python -I icmp_probe.py`` by discovery.py. Isolation lets the
+Executed with ``python -I icmp_probe.py`` by the Windows platform adapter. Isolation lets the
 parent terminate an unexpectedly stalled native call or interpreter startup.
 The JSON status contract is independent of Windows' display language.
 

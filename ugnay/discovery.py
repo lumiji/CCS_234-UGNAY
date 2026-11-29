@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from .models import Device, DiscoveryResult, NetworkInfo
+from .domain.models import Device, DiscoveryResult, NetworkInfo
 
 
 # Read adapter metadata with the native IP Helper API, bypassing slow or

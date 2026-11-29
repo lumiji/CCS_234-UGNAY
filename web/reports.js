@@ -59,6 +59,148 @@ window.UgnayReports = (() => {
       detail = null; loading = false; fingerprint = ""; renderView(); message(`Could not load this report: ${error.message}`);
     }
   }
+  // Member 3: network-wide calculations use one latest saved ping test per device.
+  // This matches reporting.py's equal-weight-per-device approach and thresholds.
+  function summarizeScan(scan) {
+    const devices = scan?.devices || [];
+    const measured = devices.map((item) => ({ item, ping: item.ping_history?.[0] }))
+      .filter(({ ping }) => Boolean(ping));
+    const samples = measured.map(({ ping }) => ping.average_latency_ms)
+      .filter((value) => typeof value === "number" && Number.isFinite(value));
+    const losses = measured.map(({ ping }) => ping.packet_loss_percent)
+      .filter((value) => typeof value === "number" && Number.isFinite(value));
+    const averageLatency = samples.length ? samples.reduce((sum, value) => sum + value, 0) / samples.length : null;
+    const averageLoss = losses.length ? losses.reduce((sum, value) => sum + value, 0) / losses.length : null;
+    const urgent = measured.some(({ ping }) => ping.status === "Unreachable" ||
+      ping.packet_loss_percent >= 10 || ping.average_latency_ms >= 100);
+    const fair = measured.some(({ ping }) => ping.status === "Packet loss" ||
+      ping.packet_loss_percent > 0 || ping.average_latency_ms >= 50);
+    const health = !devices.length ? "No devices detected" : !measured.length ? "Not tested" :
+      urgent ? "Needs attention" : fair ? "Fair" :
+      measured.length !== devices.length ? "Partially tested" : "Healthy";
+    return { devices, measured, averageLatency, averageLoss, health };
+  }
+  function adviceForScan(summary) {
+    const { devices, measured } = summary, items = [];
+    if (!devices.length) {
+      items.push({ severity: "info", message: "No devices were found in this scan. Check the network connection and run discovery again." });
+    } else if (!measured.length) {
+      items.push({ severity: "info", message: "No ping tests are available for this scan. Test selected devices to measure latency and packet loss." });
+    } else {
+      const noResponse = measured.filter(({ ping }) => ping.status === "Unreachable");
+      const highLoss = measured.filter(({ ping }) => ping.status !== "Unreachable" && ping.packet_loss_percent >= 10);
+      const anyLoss = measured.filter(({ ping }) => ping.status !== "Unreachable" && ping.packet_loss_percent > 0 && ping.packet_loss_percent < 10);
+      const highLatency = measured.filter(({ ping }) => ping.average_latency_ms != null && ping.average_latency_ms >= 100);
+      const fairLatency = measured.filter(({ ping }) => ping.average_latency_ms != null && ping.average_latency_ms >= 50 && ping.average_latency_ms < 100);
+      const untested = devices.length - measured.length;
+      const names = (list) => list.map(({ item }) => `${item.name || item.hostname || item.ip_address} (${item.ip_address})`).join(", ");
+      if (noResponse.length) items.push({ severity: "error", message: `No ping response from: ${names(noResponse)}. Check connectivity and ICMP/firewall settings; a missing reply does not prove the device is offline.` });
+      if (highLoss.length) items.push({ severity: "warning", message: `High packet loss (10% or more): ${names(highLoss)}. Check Wi-Fi signal, congestion, and network equipment.` });
+      if (anyLoss.length) items.push({ severity: "warning", message: `Some packet loss detected: ${names(anyLoss)}. Repeat ping tests to check whether the problem persists.` });
+      if (highLatency.length) items.push({ severity: "warning", message: `High average latency (100 ms or more): ${names(highLatency)}. Investigate response delays.` });
+      if (fairLatency.length) items.push({ severity: "info", message: `Elevated average latency (50–99.9 ms): ${names(fairLatency)}. Monitor these devices over additional tests.` });
+      if (untested) items.push({ severity: "info", message: `${untested} of ${devices.length} discovered devices have no saved ping test for this scan.` });
+      if (!items.length) items.push({ severity: "success", message: "All detected devices have saved tests with no observed packet loss or elevated average latency." });
+    }
+    items.push({ severity: "info", message: "General security reminder: Use strong Wi-Fi passwords, keep router firmware updated, and enable appropriate firewall protection. Ping tests do not verify these settings." });
+    return items;
+  }
+  function renderNetworkAssessment() {
+    const summary = summarizeScan(detail);
+    const status = byId("report-network-health");
+    status.textContent = detail ? summary.health : "No report selected";
+    status.className = `report-health-status ${detail ? summary.health.toLowerCase().replaceAll(" ", "-") : ""}`;
+    byId("report-network-tested").textContent = detail ? `${summary.measured.length} / ${summary.devices.length}` : "—";
+    byId("report-network-latency").textContent = detail ? latency(summary.averageLatency) : "—";
+    byId("report-network-loss").textContent = detail ? loss(summary.averageLoss) : "—";
+    const note = !detail ? "Choose a saved scan to review its network health." :
+      `Assessment uses the latest saved ping test for each device in this scan. Average latency and loss are equal-weighted device means; missing latency values are excluded.`;
+    byId("report-network-summary").textContent = note;
+    const tips = detail ? adviceForScan(summary) : [{ severity: "info", message: "Choose a saved scan to view recommendations." }]; 
+    byId("report-recommendation-items").replaceChildren(
+      ...tips.map((tip) => {
+        const isSecurity = tip.message.startsWith("General security reminder:");
+
+        const title = isSecurity
+          ? "General Security Reminder"
+          : tip.severity === "success"
+            ? "No Connectivity Alerts"
+            : tip.severity === "error"
+              ? "No Ping Response"
+              : tip.severity === "warning"
+                ? "Connectivity Warning"
+                : "Connectivity Information";
+
+        const description = isSecurity
+          ? tip.message
+              .replace(/^General security reminder:\s*/, "")
+              .replace(/\s*Ping tests do not verify these settings\.$/, "")
+          : tip.severity === "success"
+            ? "No elevated average latency or packet loss was detected in the latest tests."
+            : tip.message;
+
+        const item = node(
+          "li",
+          undefined,
+          `report-advice ${tip.severity}${isSecurity ? " security" : ""}`
+        );
+
+        item.append(
+          node("strong", title, "report-advice-title"),
+          node("span", description, "report-advice-message")
+        );
+
+        return item;
+      })
+    );
+
+        // INSERT NEW ALERT SUMMARY CODE HERE
+    const alertCount = tips.filter(
+      (tip) => tip.severity === "warning" || tip.severity === "error"
+    ).length;
+
+    const alertSummary = !detail
+      ? "Select a scan to view connectivity findings."
+      : alertCount > 0
+        ? `${alertCount} connectivity alert${alertCount === 1 ? "" : "s"} detected`
+        : summary.health === "Healthy"
+          ? "No connectivity issues detected · Security reminders available"
+          : "Review connectivity findings · Security reminders available";
+
+    byId("report-alert-summary").textContent = alertSummary;
+    // Prepare the compact summary for PDF export only.
+    const pdfOverview = byId("report-pdf-overview");
+    const pdfFindings = byId("report-pdf-findings");
+
+    if (pdfOverview && pdfFindings) {
+      const health = byId("report-network-health").textContent.trim();
+      const tested = byId("report-network-tested").textContent.trim();
+      const avgLatency = byId("report-network-latency").textContent.trim();
+      const avgLoss = byId("report-network-loss").textContent.trim();
+
+      pdfOverview.textContent =
+        `Overall status: ${health}. Devices tested: ${tested}. ` +
+        `Average latency (tested devices): ${avgLatency}. ` +
+        `Average packet loss (tested devices): ${avgLoss}.`;
+
+      const findings = tips.filter(
+        (tip) => tip.severity !== "success"
+      );
+
+      pdfFindings.replaceChildren(
+        ...findings.map((tip) => {
+          const item = document.createElement("li");
+
+          item.textContent = tip.message
+            .replace(/^General security reminder:\s*/i, "Security: ")
+            .replace(/\s*Ping tests do not verify these settings\.$/i, "")
+            .replace(/^Security: use /i, "Security: Use ");
+
+          return item;
+        })
+      );
+    }
+  }
   function renderView() {
     const select = byId("report-device"), previous = select.value;
     select.replaceChildren(...(detail?.devices || []).map((item) => {
@@ -68,7 +210,7 @@ window.UgnayReports = (() => {
     if (detail?.devices.some((item) => String(item.id) === previous)) select.value = previous;
     select.disabled = loading || !detail?.devices.length;
     byId("reports-panel").setAttribute("aria-busy", String(loading));
-    byId("export-report-pdf").disabled = byId("download-report").disabled = loading || !detail;
+    byId("export-report-pdf").disabled = loading || !detail;   
     const selected = device(), tests = selected?.ping_history || [], latest = tests[0];
     const selectedScan = state?.scan_history.find((scan) => String(scan.id) === byId("report-scan").value);
     const at = detail?.scanned_at || selectedScan?.scanned_at;
@@ -77,6 +219,31 @@ window.UgnayReports = (() => {
     byId("report-sent").textContent = tests.length ? String(tests.reduce((total, test) => total + test.replies.length, 0)) : "—";
     byId("report-tested").textContent = selected ? String(tests.length) : "—";
     byId("report-latest").textContent = latest ? `${latency(latest.average_latency_ms)} / ${loss(latest.packet_loss_percent)} loss` : "No test yet";
+
+    // Module 3: Compact network summary for PDF only
+    const pdfTopMeta = byId("report-pdf-top-meta");
+    const pdfTopPoints = byId("report-pdf-top-points");
+
+    if (pdfTopMeta && pdfTopPoints) {
+      pdfTopMeta.textContent =
+        byId("report-date-context").textContent;
+
+      pdfTopPoints.replaceChildren();
+
+      if (detail) {
+        const summaryLines = [
+          `Packets sent: ${byId("report-sent").textContent}`,
+          `Ping tests conducted: ${byId("report-tested").textContent}`,
+          `Latest test: ${byId("report-latest").textContent}`
+        ];
+
+        summaryLines.forEach((text) => {
+          const item = document.createElement("li");
+          item.textContent = text;
+          pdfTopPoints.appendChild(item);
+        });
+      }
+    }
     const plotted = tests.slice(0, 3);
     context?.drawReplyChart({ chart: "report-line-chart", plot: "report-line-plot", title: "report-line-title", description: "report-line-description", rows: "report-reply-data", legend: "report-line-legend" }, selected, plotted, 28, 652);
     drawBars(plotted);
@@ -84,6 +251,7 @@ window.UgnayReports = (() => {
     const empty = loading ? "Loading saved results…" : !detail ? "Select a saved scan to view its results." : !selected ? "No devices responded in this scan." : "No ping tests recorded for this device in the selected scan.";
     byId("report-line-empty").textContent = byId("report-bar-empty").textContent = byId("report-packets-empty").textContent = empty;
     byId("report-packets-empty").hidden = !!tests.length;
+    renderNetworkAssessment();
     const identity = byId("report-device-identity"); identity.replaceChildren();
     byId("report-device-empty").hidden = !!selected;
     if (selected) identity.append(node("strong", selected.name), node("span", trustNames[selected.trust], `trust-badge ${selected.trust}`));
@@ -133,7 +301,7 @@ window.UgnayReports = (() => {
     const add = (name, ping) => lines.push("", `${name} | ${date(ping.tested_at)}`, `Sent: ${ping.replies.length} | Received: ${ping.replies.filter((reply) => reply.latency_ms != null).length} | Loss: ${loss(ping.packet_loss_percent)} | Average: ${latency(ping.average_latency_ms)} | Maximum: ${latency(ping.maximum_latency_ms)}`, ...ping.replies.map((reply) => `Request ${reply.sequence}: ${reply.latency_ms == null ? "Timed out" : latency(reply.latency_ms)}`));
     tests.forEach((test) => add(selected.name, test));
     if (drafts.length) { lines.push("", "Added ping tests"); drafts.forEach((entry) => add(`${entry.name} | ${entry.ip_address}`, entry.ping)); }
-    lines.push("", "Tests belong to the interval from the selected scan until the next scan. Device details use current saved values. History retains up to 1,000 tests. Failure means no reply; packet error codes are not recorded.");
+    lines.push("", "Ping results are grouped by scan period. Device information reflects the latest saved details. Unanswered requests count as failed pings. Up to 1,000 recent ping tests are retained.");
     const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" })), link = node("a");
     link.href = url; link.download = "UGNAY-network-report.txt"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -143,14 +311,83 @@ window.UgnayReports = (() => {
     initialized = true;
     byId("report-scan").addEventListener("change", () => { detail = null; fingerprint = ""; message(); load(true); });
     byId("report-device").addEventListener("change", () => { message(); renderView(); });
-    byId("download-report").addEventListener("click", downloadText);
-    byId("export-report-pdf").addEventListener("click", () => {
+
+
+    byId("export-report-pdf").addEventListener("click", async () => {
       if (!active || !detail || loading) return;
-      const title = document.title;
-      document.title = `UGNAY Report - ${device()?.name || "Network"} - ${new Date(detail.scanned_at).toLocaleDateString()}`;
-      try { window.print(); } finally { document.title = title; }
-      message("Choose Save as PDF in the print dialog to export this report.", true);
+
+      const scanId = byId("report-scan").value;
+      const selectedDevice = device();
+
+      if (!/^\d+$/.test(scanId)) {
+        message("Please select a valid network scan.");
+        return;
+      }
+
+      const button = byId("export-report-pdf");
+      button.disabled = true;
+      message();
+
+      try {
+        // Request PDF for the selected scan and device.
+        let url = `/api/admin/reports/${scanId}/pdf`;
+
+        if (selectedDevice) {
+          url += `?device_id=${encodeURIComponent(selectedDevice.id)}`;
+        }
+
+        const response = await fetch(url, {
+          credentials: "same-origin",
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          let errorMessage = `PDF export failed (${response.status}).`;
+
+          try {
+            const result = await response.json();
+            if (result.error) {
+              errorMessage = result.error;
+            }
+          } catch (_) {
+            // Keep the original HTTP error message.
+          }
+
+          throw new Error(errorMessage);
+        }
+
+        // Verify that the server returned a PDF.
+        const contentType = response.headers.get("Content-Type") || "";
+
+        if (!contentType.includes("application/pdf")) {
+          throw new Error("The server did not return a PDF file.");
+        }
+
+        const pdfBlob = await response.blob();
+        const downloadUrl = URL.createObjectURL(pdfBlob);
+
+        // Download the report automatically.
+        const link = document.createElement("a");
+        link.href = downloadUrl;
+        link.download = `UGNAY_Network_Health_Report.pdf`;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => {
+          URL.revokeObjectURL(downloadUrl);
+        }, 10000);
+
+        message("PDF report downloaded successfully.", true);
+
+      } catch (error) {
+        message(`Could not export PDF: ${error.message}`);
+      } finally {
+        button.disabled = loading || !active || !detail;
+      }
     });
+
   }
   function setActive(value) {
     active = value;
@@ -161,7 +398,8 @@ window.UgnayReports = (() => {
     request += 1; context = state = detail = null; drafts = []; active = loading = false; fingerprint = "";
     ["report-device", "report-scan", "report-device-identity", "report-device-facts", "report-packet-rows", "report-test-rows", "report-line-plot", "report-line-legend", "report-reply-data", "report-bar-plot", "report-line-title", "report-line-description", "report-bar-description", "report-date-context", "report-print-context"].forEach((id) => byId(id).replaceChildren());
     ["report-sent", "report-tested", "report-latest"].forEach((id) => { byId(id).textContent = "—"; });
-    ["export-report-pdf", "download-report", "report-device", "report-scan"].forEach((id) => { byId(id).disabled = true; });
+    renderNetworkAssessment();
+    ["export-report-pdf", "report-device", "report-scan"].forEach((id) => { byId(id).disabled = true; });
     ["report-line-chart", "report-bar-chart"].forEach((id) => byId(id).setAttribute("hidden", ""));
     byId("report-added-tests").hidden = true; message();
   }

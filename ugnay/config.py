@@ -19,8 +19,6 @@ DATABASE_PATH = DATA_DIR / "ugnay.sqlite3"
 SCHEMA_RESOURCE = files("ugnay.repositories").joinpath("schema.sql")
 STATIC_RESOURCE_DIR = files("ugnay.web").joinpath("static")
 PDF_LOGO_RESOURCE = STATIC_RESOURCE_DIR.joinpath("assets", "ugnay_logo_darkblue.png")
-WINDOWS_NETWORK_HELPER_RESOURCE = files("ugnay.platform").joinpath("windows_network.py")
-ICMP_PROBE_HELPER_RESOURCE = files("ugnay.platform").joinpath("icmp_probe.py")
 
 # Local HTTP server limits
 SERVER_HOST = "127.0.0.1"

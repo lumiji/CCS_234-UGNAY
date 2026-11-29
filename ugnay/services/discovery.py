@@ -16,13 +16,19 @@ isolated from the main application.
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from ipaddress import IPv4Address, IPv4Interface, ip_address, ip_network
-from importlib.resources import as_file
 import json
 from math import isfinite
 import subprocess
 import sys
 from ..domain.models import Device, DiscoveryResult, NetworkInfo
-from ..config import ICMP_PROBE_HELPER_RESOURCE, WINDOWS_NETWORK_HELPER_RESOURCE
+from ..platform import current_network_platform
+from ..platform.interface import (
+    NetworkPlatform,
+    PlatformHelperError,
+    PlatformResponseError,
+    PlatformTimeoutError,
+    PlatformUnsupportedError,
+)
 
 # Python script used to perform reverse DNS hostname resolution.
 _HOSTNAME_QUERY = """
@@ -80,7 +86,8 @@ class DiscoveryService:
         icmp_timeout_ms: int = 1000,
         process_timeout: float = 15.0,
         hostname_timeout: float = 2.0,
-        max_hosts: int = 1024
+        max_hosts: int = 1024,
+        platform: NetworkPlatform | None = None,
     ):
         # Validate the requested network adapter name, if one was provided.
         if interface_alias is not None and (
@@ -121,6 +128,7 @@ class DiscoveryService:
         self.process_timeout = process_timeout
         self.hostname_timeout = hostname_timeout
         self.max_hosts = max_hosts
+        self.platform = platform if platform is not None else current_network_platform()
 
         # Cached network information avoids repeatedly detecting the adapter
         # when multiple operations use the same DiscoveryService instance.
@@ -142,61 +150,19 @@ class DiscoveryService:
         # Clear previously cached network information before detecting again.
         self._network = None
 
-        # This implementation relies on Windows-specific networking APIs.
-        if sys.platform != "win32":
-            raise NetworkDetectionError("Local network detection currently supports Windows only.")
-
         try:
-            # Execute the network helper in an isolated Python process.
-            # -I enables isolated mode to reduce interference from the environment.
-            # -X utf8 ensures consistent text encoding.
-            # ``as_file`` materializes the helper when the application is
-            # installed from a wheel or zip rather than an editable checkout.
-            with as_file(WINDOWS_NETWORK_HELPER_RESOURCE) as helper:
-                completed = subprocess.run(
-                    [sys.executable, "-I", "-X", "utf8", str(helper)],
-                    capture_output=True,
-                    encoding="utf-8",
-                    check=True,
-                    timeout=60,
-                    creationflags=subprocess.CREATE_NO_WINDOW,
-                )
-
-        # Handle cases where the helper takes too long to retrieve adapter data.
-        except subprocess.TimeoutExpired as error:
+            records = self.platform.network_records()
+        except PlatformUnsupportedError as error:
+            raise NetworkDetectionError(str(error)) from error
+        except PlatformTimeoutError as error:
             raise NetworkDetectionError("The native Windows network configuration helper timed out. Try scanning again.") from error
-
-        # Handle errors reported by the Windows helper process.
-        except subprocess.CalledProcessError as error:
-            detail = (error.stderr or "").strip().splitlines()
+        except PlatformHelperError as error:
             message = "Windows could not read network configuration"
-            if detail:
-                message += f": {detail[0]}"
+            if str(error):
+                message += f": {error}"
             raise NetworkDetectionError(message) from error
-
-        # Handle cases where the helper process cannot be started.
-        except OSError as error:
-            raise NetworkDetectionError(f"Could not start Windows network detection: {error}") from error
-
-        # Handle invalid text encoding in the helper's output.
-        except UnicodeError as error:
-            raise NetworkDetectionError("Windows returned unreadable network configuration.") from error
-
-        try:
-            # Convert the helper's JSON output into Python objects.
-            records = json.loads(completed.stdout)
-
-        except (ValueError, TypeError) as error:
-            raise NetworkDetectionError("Windows returned invalid network configuration JSON.") from error
-
-        # Normalize a single adapter record into a list so that the remaining
-        # validation logic can process all records consistently.
-        if isinstance(records, dict):
-            records = [records]
-
-        # Ensure the helper returned a list of valid adapter records.
-        if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
-            raise NetworkDetectionError("Windows returned an unexpected network configuration format.")
+        except PlatformResponseError as error:
+            raise NetworkDetectionError(str(error)) from error
 
         # Stores valid network adapter candidates together with their priorities.
         candidates = []
@@ -337,10 +303,6 @@ class DiscoveryService:
                 "or explicitly increase max_hosts."
             )
 
-        # Verify that the application is running on a supported operating system.
-        if sys.platform != "win32":
-            raise NetworkScanError("Device discovery currently supports Windows only.")
-
         # Reuse the previously detected network information when available.
         # Otherwise, detect the local network before starting the scan.
         detected = self._network if self._network is not None else self.detect_network()
@@ -437,30 +399,16 @@ class DiscoveryService:
         # Normalize the supplied address to a valid IPv4 address string.
         address = str(IPv4Address(ip_address))
 
-        if sys.platform != "win32":
-            raise NetworkScanError("Device discovery currently supports Windows only.")
-
         # Allow up to two attempts in case the isolated helper process times out.
         for attempt in range(2):
             try:
-                # Execute the ICMP helper as a separate Python process.
-                # The target IP and timeout are passed as JSON input.
-                with as_file(ICMP_PROBE_HELPER_RESOURCE) as helper:
-                    completed = subprocess.run(
-                        [sys.executable, "-I", "-X", "utf8", str(helper)],
-                        input=json.dumps({
-                            "IPAddress": address,
-                            "TimeoutMs": self.icmp_timeout_ms
-                        }),
-                        capture_output=True,
-                        encoding="utf-8",
-                        check=True,
-                        timeout=self.process_timeout,
-                        creationflags=subprocess.CREATE_NO_WINDOW,
-                    )
+                reply = self.platform.icmp_probe(
+                    address, self.icmp_timeout_ms, self.process_timeout
+                )
                 break
-
-            except subprocess.TimeoutExpired as error:
+            except PlatformUnsupportedError as error:
+                raise NetworkScanError(str(error)) from error
+            except PlatformTimeoutError as error:
                 # subprocess.run terminates and waits for the timed-out helper.
                 # Retry once, but do not mistake repeated execution failures
                 # for a device that simply does not respond.
@@ -470,23 +418,15 @@ class DiscoveryService:
                         "on both attempts. Check local system load or application restrictions."
                     ) from error
 
-            except subprocess.CalledProcessError as error:
-                # Report errors returned by the helper process.
-                detail = (error.stderr or "").strip().splitlines()
+            except PlatformHelperError as error:
                 message = f"Windows could not execute the ICMP probe for {address}"
-                if detail:
-                    message += f": {detail[0]}"
+                if str(error):
+                    message += f": {error}"
                 raise NetworkScanError(message) from error
-
-            except (OSError, UnicodeError) as error:
-                # Handle process execution and text encoding failures.
-                raise NetworkScanError(f"Could not run the ICMP probe for {address}: {error}") from error
+            except PlatformResponseError as error:
+                raise NetworkScanError(f"The ICMP probe for {address} returned invalid response data.") from error
 
         try:
-            # Decode the helper's JSON response containing the ICMP status
-            # and the address associated with the received response.
-            reply = json.loads(completed.stdout)
-
             # Ensure that the helper returned the expected response structure.
             if not isinstance(reply, dict) or type(reply.get("Status")) is not int:
                 raise ValueError("Missing ICMP status")

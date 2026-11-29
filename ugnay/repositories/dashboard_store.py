@@ -143,45 +143,56 @@ class DashboardStore:
                     AND julianday(tested_at)>=julianday(?) ORDER BY id DESC LIMIT {DEVICE_PING_HISTORY_LIMIT}""", (identifier, row["first_seen"]))]
         return device
 
-    def scan_report(self, identifier):
-        """Devices in a saved scan and tests completed before the following scan.
-
-        Scan membership is historical; device details use current saved values.
-        Ping history is bounded by its existing 1,000-test retention limit.
-        """
+    def scan_record(self, identifier):
+        """Read one persisted scan without applying a report-period policy."""
         with self.auth.connect() as db:
             scan = db.execute("SELECT id,scanned_at,snapshot FROM network_scans WHERE id=?", (identifier,)).fetchone()
             if not scan:
                 raise AuthError("Scan not found. Select another saved scan.", 404)
+            return {"id": scan["id"], "scanned_at": scan["scanned_at"],
+                    "snapshot": json.loads(scan["snapshot"])}
+
+    def next_scan_time(self, identifier):
+        """Read the next saved scan timestamp, if one exists."""
+        with self.auth.connect() as db:
             following = db.execute("SELECT scanned_at FROM network_scans WHERE id>? ORDER BY id LIMIT 1", (identifier,)).fetchone()
-            end = following[0] if following else None
-            saved = json.loads(scan["snapshot"])
+            return following[0] if following else None
+
+    def devices_for_scan(self, device_ids):
+        """Read current details for the identifiers stored in a scan snapshot."""
+        with self.auth.connect() as db:
             devices = []
-            for device_id in saved["device_ids"]:
+            for device_id in device_ids:
                 row = db.execute("SELECT * FROM discovered_devices WHERE id=?", (device_id,)).fetchone()
                 if row:
                     device = dict(row)
                     device["name"] = device["label"] or device["hostname"] or "Unnamed device"
                     device["ping_history"] = []
                     devices.append(device)
-            by_id = {device["id"]: device for device in devices}
+            return devices
+
+    def ping_history_for_interval(self, start, end):
+        """Read ping records that fall inside a caller-defined report interval."""
+        with self.auth.connect() as db:
+            history = []
             for row in db.execute("""SELECT id,device_id,result FROM device_ping_tests
                     WHERE julianday(tested_at)>=julianday(?)
                     AND (? IS NULL OR julianday(tested_at)<julianday(?)) ORDER BY id DESC""",
-                    (scan["scanned_at"], end, end)):
-                if row["device_id"] in by_id:
-                    by_id[row["device_id"]]["ping_history"].append({"id": row["id"], **json.loads(row["result"])})
-        return {"id": scan["id"], "scanned_at": scan["scanned_at"], "ended_at": end,
-                "network": saved["network"], "devices": devices}
+                    (start, end, end)):
+                history.append({"id": row["id"], "device_id": row["device_id"], **json.loads(row["result"])})
+            return history
 
-    def update_device(self, identifier, changes, actor):
-        if not changes or set(changes) - {"label", "trust"}:
-            raise AuthError("Choose a device label or trust status.")
-        if "label" in changes and (not isinstance(changes["label"], str) or len(changes["label"].strip()) > 64
-                                   or any(ord(char) < 32 for char in changes["label"])):
-            raise AuthError("Device labels must be at most 64 characters without control characters.")
-        if "trust" in changes and changes["trust"] not in ("trusted", "review", "flagged"):
-            raise AuthError("Trust must be trusted, review, or flagged.")
+    def device_management_record(self, identifier):
+        """Read raw device state needed by device-management policy."""
+        with self.auth.connect() as db:
+            row = db.execute("""SELECT d.*,s.forgotten_at FROM discovered_devices d
+                LEFT JOIN device_security s ON s.device_id=d.id WHERE d.id=?""", (identifier,)).fetchone()
+            if not row:
+                raise AuthError("Device not found.", 404)
+            return dict(row)
+
+    def save_device_changes(self, identifier, changes, activities):
+        """Persist already-validated recognition changes and supplied activity events."""
         with self.auth.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM discovered_devices WHERE id=?", (identifier,)).fetchone()
@@ -191,17 +202,13 @@ class DashboardStore:
             if state and state[0]:
                 raise AuthError("This device was forgotten. Run a scan to rediscover it.", 409)
             for field, value in changes.items():
-                value = value.strip() if field == "label" else value
-                if value == row[field]:
-                    continue
                 db.execute(f"UPDATE discovered_devices SET {field}=? WHERE id=?", (value, identifier))
                 if field == "trust":
                     db.execute("""INSERT INTO device_security (device_id,flagged_at) VALUES (?,?)
                         ON CONFLICT(device_id) DO UPDATE SET flagged_at=excluded.flagged_at""",
                         (identifier, timestamp() if value == "flagged" else None))
-                name = row["label"] or row["hostname"] or row["ip_address"]
-                description = f"Device label updated: {value or row['ip_address']}" if field == "label" else f"{name} marked {value}"
-                self._activity(db, f"device_{field}", description, actor, identifier)
+            for kind, message, actor in activities:
+                self._activity(db, kind, message, actor, identifier)
         return self.get_device(identifier)
 
     def security_snapshot(self):
@@ -223,8 +230,8 @@ class DashboardStore:
                 "SELECT * FROM forgotten_devices ORDER BY id DESC")]
         return {"blacklisted_devices": flagged, "forgotten_devices": forgotten}
 
-    def forget_device(self, identifier, actor):
-        """Archive recognition without removing scan or measurement history."""
+    def archive_device(self, identifier, actor):
+        """Persist a forget archive without removing scan or measurement history."""
         at = timestamp()
         with self.auth.connect() as db:
             db.execute("BEGIN IMMEDIATE")

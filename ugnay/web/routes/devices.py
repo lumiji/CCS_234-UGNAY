@@ -35,7 +35,7 @@ def post(handler, path, data):
         if actor["role"] != "admin":
             raise AuthError("Administrator access is required to edit device recognition.", 403)
         with handler.server.lock:
-            device = handler.server.dashboard.update_device(
+            device = handler.server.devices.update(
                 int(path.rsplit("/", 1)[1]), data, actor["username"])
             handler.server.reload_dashboard()
         handler.send(200, {"device": device})
@@ -50,7 +50,7 @@ def post(handler, path, data):
         with handler.server.lock:
             if handler.server.network["busy"]:
                 raise AuthError("Wait for the current scan or ping test to finish before forgetting a device.", 409)
-            handler.server.dashboard.forget_device(int(path.split("/")[4]), actor["username"])
+            handler.server.devices.forget(int(path.split("/")[4]), actor["username"])
             handler.server.reload_dashboard()
         handler.send(200, {"ok": True})
         return True

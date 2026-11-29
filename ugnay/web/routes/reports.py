@@ -40,7 +40,7 @@ def _require_admin(handler):
 def get(handler, path):
     if re.fullmatch(r"/api/reports/\d+", path):
         handler.require_workspace()
-        handler.send(200, {"report": handler.server.dashboard.scan_report(
+        handler.send(200, {"report": handler.server.reports.report(
             int(path.rsplit("/", 1)[1]))})
         return True
 
@@ -53,7 +53,7 @@ def get(handler, path):
         selected = query.get("device_id", [None])[0]
         if selected is not None and (not selected.isascii() or not selected.isdecimal()):
             raise AuthError("Invalid selected device.", 400)
-        report = handler.server.dashboard.scan_report(scan_id)
+        report = handler.server.reports.report(scan_id)
         with as_file(PDF_LOGO_RESOURCE) as logo_path:
             pdf_bytes = generate_pdf(
                 _snapshot(report, int(selected) if selected is not None else None),
@@ -65,7 +65,7 @@ def get(handler, path):
 
     if re.fullmatch(r"/api/admin/reports/\d+", path):
         _require_admin(handler)
-        handler.send(200, {"report": handler.server.dashboard.scan_report(
+        handler.send(200, {"report": handler.server.reports.report(
             int(path.rsplit("/", 1)[1]))})
         return True
     return False

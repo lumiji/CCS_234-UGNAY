@@ -29,7 +29,9 @@ from ..config import (
 from ..repositories.auth import AuthError, AuthStore
 from ..repositories.dashboard_store import DashboardStore
 from ..services.connectivity import ConnectivityService
+from ..services.device_management import DeviceManagementService
 from ..services.discovery import DiscoveryService
+from ..services.reports import ReportService
 from .routes import handle_get, handle_post
 
 
@@ -46,6 +48,8 @@ class WebServer(ThreadingHTTPServer):
         self.discovery = discovery if discovery is not None else DiscoveryService()
         self.connectivity = connectivity if connectivity is not None else ConnectivityService()
         self.dashboard = DashboardStore(self.auth)
+        self.devices = DeviceManagementService(self.dashboard)
+        self.reports = ReportService(self.dashboard)
         self.lock = threading.Lock()
         self.attempts = defaultdict(deque)
         self.network = self.dashboard.snapshot() | {

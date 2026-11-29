@@ -80,7 +80,8 @@ window.UgnayReports = (() => {
       measured.length !== devices.length ? "Partially tested" : "Healthy";
     return { devices, measured, averageLatency, averageLoss, health };
   }
-  function adviceForScan(summary) {
+  /* Recommendation policy lives in the server-side RecommendationService. */
+  /* function adviceForScan(summary) {
     const { devices, measured } = summary, items = [];
     if (!devices.length) {
       items.push({ severity: "info", message: "No devices were found in this scan. Check the network connection and run discovery again." });
@@ -104,7 +105,7 @@ window.UgnayReports = (() => {
     }
     items.push({ severity: "info", message: "General security reminder: Use strong Wi-Fi passwords, keep router firmware updated, and enable appropriate firewall protection. Ping tests do not verify these settings." });
     return items;
-  }
+  } */
   function renderNetworkAssessment() {
     const summary = summarizeScan(detail);
     const status = byId("report-network-health");
@@ -116,10 +117,10 @@ window.UgnayReports = (() => {
     const note = !detail ? "Choose a saved scan to review its network health." :
       `Assessment uses the latest saved ping test for each device in this scan. Average latency and loss are equal-weighted device means; missing latency values are excluded.`;
     byId("report-network-summary").textContent = note;
-    const tips = detail ? adviceForScan(summary) : [{ severity: "info", message: "Choose a saved scan to view recommendations." }]; 
+    const tips = detail ? detail.recommendations : [{ severity: "info", message: "Choose a saved scan to view recommendations." }];
     byId("report-recommendation-items").replaceChildren(
       ...tips.map((tip) => {
-        const isSecurity = tip.message.startsWith("General security reminder:");
+        const isSecurity = tip.category === "security";
 
         const title = isSecurity
           ? "General Security Reminder"

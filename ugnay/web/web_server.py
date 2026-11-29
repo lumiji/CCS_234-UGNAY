@@ -1,9 +1,3 @@
-"""Loopback-only HTTP host for UGNAY's HTML/CSS/JavaScript interface.
-
-Uses only Python's standard library. This is a local application server, not an
-internet deployment server. Every privileged API action checks stored permissions.
-"""
-
 import argparse
 from collections import defaultdict, deque
 import getpass
@@ -18,11 +12,11 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from .auth import AuthError, AuthStore
-from .discovery import DiscoveryService
-from .connectivity import ConnectivityService
-from .dashboard_store import DashboardStore
-from .models import Device
+from ..repositories.auth import AuthError, AuthStore
+from ..services.discovery import DiscoveryService
+from ..services.connectivity import ConnectivityService
+from ..repositories.dashboard_store import DashboardStore
+from ..domain.models import Device
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -389,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
 
                 # Generate the PDF report
-                from .pdf_export import generate_pdf
+                from ..services.pdf_export import generate_pdf
 
                 pdf_bytes = generate_pdf(
                     snapshot,

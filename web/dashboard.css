@@ -709,3 +709,170 @@ body.member-view .brand { position: absolute; left: 32px; }
     border-top: 2px solid var(--series-color);
     flex-shrink: 0;
 }
+
+/* ==================================================
+   ENHANCED NETWORK DEVICE IDENTIFICATION
+   ================================================== */
+
+/* Network graph device icons */
+#map-graph .map-node > g {
+    pointer-events: none;
+}
+
+#map-graph .map-node > g svg {
+    overflow: visible;
+    color: #15283e;
+}
+
+#map-graph .map-node > g svg path {
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* Device name readability */
+#map-graph .node-name {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.1px;
+}
+
+#map-graph .node-ip {
+    font-size: 12px;
+    font-weight: 400;
+    fill: #c8d9eb;
+}
+
+/* Device profile icons */
+.profile-avatar svg {
+    display: block;
+    flex-shrink: 0;
+    color: #1c59a3;
+}
+
+.profile-avatar svg path {
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* Selected device profile */
+#device-profile {
+    width: min(440px, calc(100vw - 32px));
+    max-height: calc(100svh - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #b7c9de transparent;
+}
+
+/* Enhanced identification information */
+#profile-facts,
+#selected-device-facts {
+    min-width: 0;
+    row-gap: 16px;
+}
+
+#profile-facts > div,
+#selected-device-facts > div {
+    min-width: 0;
+}
+
+#profile-facts dt,
+#selected-device-facts dt {
+    color: #667c98;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    margin-bottom: 4px;
+}
+
+#profile-facts dd,
+#selected-device-facts dd {
+    color: #253d59;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+/* Network map selected-device summary */
+#map-device-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#map-device-mac {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    letter-spacing: 0.15px;
+    overflow-wrap: anywhere;
+}
+
+/* Device browser */
+.device-list-item .profile-avatar svg {
+    width: 28px;
+    height: 28px;
+}
+
+.device-list-copy {
+    min-width: 0;
+}
+
+.device-list-copy strong {
+    overflow-wrap: anywhere;
+}
+
+.device-list-copy small {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+}
+
+/* Selected device identity */
+#selected-device-name {
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+}
+
+#selected-device-avatar svg {
+    width: 30px;
+    height: 30px;
+}
+
+/* Responsive identification details */
+@media (max-width: 700px) {
+    #device-profile {
+        width: calc(100vw - 32px);
+        max-height: calc(100svh - 40px);
+        padding: 20px;
+    }
+
+    #profile-facts,
+    #selected-device-facts {
+        column-gap: 14px;
+        row-gap: 14px;
+    }
+
+    #profile-facts dt,
+    #selected-device-facts dt {
+        font-size: 11px;
+    }
+
+    #profile-facts dd,
+    #selected-device-facts dd {
+        font-size: 12px;
+    }
+
+    #map-graph .node-name {
+        font-size: 15px;
+    }
+
+    #map-graph .node-ip {
+        font-size: 13px;
+    }
+}
+
+@media (max-width: 400px) {
+    #profile-facts,
+    #selected-device-facts {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

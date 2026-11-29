@@ -18,11 +18,17 @@ class NetworkInfo:
     local_ip: str
     subnet: str
 
+    # Additional network identification metadata.
+    interface_index: Optional[int] = None
+    interface_alias: Optional[str] = None
+    mac_address: Optional[str] = None
+    gateway_addresses: tuple[str, ...] = ()
+
 
 @dataclass(frozen=True)
 class PingReply:
     sequence: int
-    latency_ms: Optional[float]  # None means this request timed out.
+    latency_ms: Optional[float]
 
 
 @dataclass(frozen=True)
@@ -40,17 +46,41 @@ class PingResult:
 class Device:
     ip_address: str
     hostname: Optional[str] = None
-    kind: str = "computer"
+    kind: str = "unknown"
     last_seen: Optional[datetime] = None
     result: Optional[PingResult] = None
 
+    # Enhanced device identification.
+    mac_address: Optional[str] = None
+    vendor: Optional[str] = None
+    is_local_device: bool = False
+    is_gateway: bool = False
+    is_locally_administered: Optional[bool] = None
+    identification_source: Optional[str] = None
+
     @property
     def display_name(self) -> str:
-        return self.hostname or "Hostname unavailable"
+        if self.is_local_device:
+            return self.hostname or "This computer"
+
+        if self.is_gateway:
+            return self.hostname or "Default gateway"
+
+        if self.hostname:
+            return self.hostname
+
+        if self.vendor:
+            return f"{self.vendor} device"
+
+        return "Unknown device"
 
     @property
     def status(self) -> DeviceStatus:
-        return self.result.status if self.result else DeviceStatus.NOT_TESTED
+        return (
+            self.result.status
+            if self.result
+            else DeviceStatus.NOT_TESTED
+        )
 
 
 @dataclass(frozen=True)
@@ -64,7 +94,7 @@ class DiscoveryResult:
 class Recommendation:
     title: str
     message: str
-    severity: str = "info"  # info, success, warning, error
+    severity: str = "info"
 
 
 @dataclass(frozen=True)
@@ -76,4 +106,6 @@ class Report:
     packet_loss_percent: Optional[float]
     health: str
     text: str
-    recommendations: tuple[Recommendation, ...] = field(default_factory=tuple)
+    recommendations: tuple[Recommendation, ...] = field(
+        default_factory=tuple
+    )

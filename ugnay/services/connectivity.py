@@ -1,12 +1,11 @@
-
-"""Member 2: Connectivity testing and network statistics for UGNAY."""
+"""Member 2 implementation: Connectivity testing and network statistics for UGNAY."""
 
 import ipaddress
 import re
 import subprocess
 from datetime import datetime
 
-from .models import Device, DeviceStatus, PingReply, PingResult
+from ..domain.models import Device, DeviceStatus, PingReply, PingResult
 
 
 class ConnectivityService:

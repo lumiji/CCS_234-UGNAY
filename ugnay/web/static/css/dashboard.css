@@ -185,7 +185,7 @@ body.motion-paused *, body.motion-paused *::before, body.motion-paused *::after 
   #workspace[data-view="dashboard"] .board-body { height: auto; }
 }
 @media (max-width: 700px) {
-  .network-map-actions { padding: 18px; border-radius: 23px 23px 0 0; }.map-selected-device { gap: 12px; }.map-device-avatar { width: 56px; height: 56px; }.map-device-avatar img { width: 34px; height: 34px; }.map-device-title { gap: 8px; }.map-device-title h2 { font-size: 20px; }.map-device-meta { gap: 4px 12px; }.map-device-meta span + span { margin-left: 0; padding-left: 0; border-left: 0; }.network-map-actions .primary-button { width: 100%; }
+.network-map-actions { padding: 18px; border-radius: 23px 23px 0 0; }.map-selected-device { gap: 12px; }.map-device-avatar { width: 56px; height: 56px; }.map-device-avatar svg { width: 34px; height: 34px; }.map-device-title { gap: 8px; }.map-device-title h2 { font-size: 20px; }.map-device-meta { gap: 4px 12px; }.map-device-meta span + span { margin-left: 0; padding-left: 0; border-left: 0; }.network-map-actions .primary-button { width: 100%; }
   .dashboard-overview { --dashboard-map-min-height: 560px; }
   .node-name { font-size: 16px; }.node-ip { font-size: 13px; }
   #device-network-map { top: 140px; height: calc(100% - 212px); }

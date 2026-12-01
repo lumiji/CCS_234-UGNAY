@@ -37,6 +37,7 @@ class NetworkInfo:
     """
     local_ip: str
     subnet: str
+    gateway_addresses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -90,12 +91,14 @@ class Device:
     ip_address: str
     hostname: Optional[str] = None
     mac_address: Optional[str] = None
-    kind: str = "computer"
+    kind: str = "unknown"
     last_seen: Optional[datetime] = None
     result: Optional[PingResult] = None
     vendor: Optional[str] = None
     is_locally_administered: Optional[bool] = None
     identification_source: Optional[str] = None
+    is_local_device: bool = False
+    is_gateway: bool = False
 
     @property
     def display_name(self) -> str:

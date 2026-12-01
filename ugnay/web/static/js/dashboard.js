@@ -157,16 +157,62 @@ window.UgnayDashboard = (() => {
   // ENHANCED DEVICE IDENTIFICATION
   // ==================================================
 
+  // Match device names by words or model families. A manufacturer alone
+  // cannot distinguish, for example, an Apple phone from an Apple laptop.
+  const deviceTypes = {
+    router:   { title: "Router", pattern: /\b(router|gateway|modem|access[ -]?point)\b/i,
+                path: "M-12 1H12V11H-12ZM-8 1V-10M8 1V-10M-8 6H-5M0 6H3" },
+    laptop:   { title: "Laptop", pattern: /\b(laptop|notebook|macbook(?:air|pro)?|thinkpad|chromebook|pixelbook|galaxy[ -]?book|elitebook|ideapad|vivobook|latitude)(?=\b|\d)/i,
+                path: "M-10-9H10V5H-10ZM-10 5L-14 10H14L10 5" },
+    tablet:   { title: "Tablet", pattern: /\b(ipad(?:air|pro|mini)?|tablet|galaxy[ -]?tab|surface[ -]?pro)(?=\b|\d)/i,
+                path: "M-8-12H8Q10-12 10-10V10Q10 12 8 12H-8Q-10 12-10 10V-10Q-10-12-8-12ZM-1 8H1" },
+    watch:    { title: "Smartwatch", pattern: /\b(?:(?:apple|galaxy|pixel|smart)[ -]?)?watch\b/i,
+                path: "M-5-7L-4-13H4L5-7M-5 7L-4 13H4L5 7M-7-7H7V7H-7ZM0-4V0L3 2" },
+    tv:       { title: "TV / media player", pattern: /\b(?:(?:apple|smart|android|fire|google)[ -]?)?tv\b|\b(television|roku|chromecast)\b/i,
+                path: "M-13-9H13V7H-13ZM-7 11L-5 7M7 11L5 7" },
+    speaker:  { title: "Speaker", pattern: /\b(speaker|homepod|sonos|echo[ -]?dot)(?=\b|\d)/i,
+                path: "M-8-12H8V12H-8ZM-2-7H2M5 4A5 5 0 1 1-5 4A5 5 0 1 1 5 4Z" },
+    phone:    { title: "Mobile phone", pattern: /\b(iphone|smartphone|cellphone|phone|mobile|android|pixel|redmi|oneplus|galaxy)(?=\b|\d)/i,
+                path: "M-5-12H5Q7-12 7-10V10Q7 12 5 12H-5Q-7 12-7 10V-10Q-7-12-5-12ZM-2-9H2M0 8V9" },
+    computer: { title: "Computer", pattern: /\b(desktop|workstation|computer|pc|imac|mac[ -]?mini)(?=\b|\d)/i,
+                path: "M-12-10H12V6H-12ZM0 6V11M-6 11H6" },
+    printer:  { title: "Printer", pattern: /\b(printer|laserjet|officejet|deskjet|pixma)(?=\b|\d)/i,
+                path: "M-7-4V-11H7V-4M-8 6H-12V-4H12V6H8M-7 2H7V11H-7Z" },
+    camera:   { title: "Camera", pattern: /\b(camera|webcam|ipcam)(?=\b|\d)/i,
+                path: "M-12-7H4V7H-12ZM4-2L12-7V7L4 2" },
+    console:  { title: "Game console", pattern: /\b(console|xbox|playstation|ps[45]|nintendo[ -]?switch)(?=\b|\d)/i,
+                path: "M-6-6H6Q10-6 12 4Q14 13 7 7L4 4H-4L-7 7Q-14 13-12 4Q-10-6-6-6ZM-8-1H-2M-5-4V2M5-2H5.2M8 1H8.2" },
+    server:   { title: "Server / network storage", pattern: /\b(server|nas|diskstation)(?=\b|\d)/i,
+                path: "M-10-11H10V-2H-10ZM-10 2H10V11H-10ZM-6-7H-4M-6 7H-4" },
+    known:    { title: "Network device", path: "M-11-9H11V8H-11ZM-6 3H-4M0 3H6" },
+    unknown:  { title: "Unknown device", path: "M-5-6A6 6 0 1 1 4 0Q0 3 0 6M0 10V11" }
+  };
+
+  function classifyDevice(device) {
+    if (device.is_gateway) return "router";
+
+    // Older scans assigned "computer" to every responding address.
+    const kind = (device.kind || "").trim().toLowerCase();
+    const hostname = (device.hostname || "").split(".")[0];
+    const hints = [kind === "computer" ? "" : kind, device.label, hostname];
+    for (const hint of hints) {
+      if (!hint) continue;
+      const words = hint.replace(/_/g, " ");
+      for (const [category, type] of Object.entries(deviceTypes)) {
+        if (type.pattern?.test(words)) return category;
+      }
+    }
+    if (device.is_local_device) return "computer";
+    const named = [device.label, device.hostname, device.vendor].some(
+      value => value && !/^(unknown(?: device)?|hostname unavailable|not identified)$/i.test(value.trim())
+    );
+    if (named || device.trust === "trusted" || (kind && !["computer", "unknown"].includes(kind))) return "known";
+    return "unknown";
+  }
+
   function deviceType(device) {
-    if (device.is_local_device) {
-      return "Local computer";
-    }
-
-    if (device.is_gateway) {
-      return "Default gateway";
-    }
-
-    return "Not identified";
+    if (device.is_gateway) return "Router (default gateway)";
+    return deviceTypes[device.category].title;
   }
 
   function deviceName(device) {
@@ -188,6 +234,10 @@ window.UgnayDashboard = (() => {
 
     if (isAdmin() && device.vendor) {
       return `${device.vendor} device`;
+    }
+
+    if (device.category !== "unknown") {
+      return deviceType(device);
     }
 
     if (isAdmin() && device.mac_address) {
@@ -250,14 +300,8 @@ window.UgnayDashboard = (() => {
       "aria-hidden": "true"
     });
 
-    const path = device.is_local_device
-      ? "M-11-9H11V6H-11ZM-11 6L-15 11H15L11 6"
-      : device.is_gateway
-        ? "M-12 1H12V11H-12ZM-8 1V-10M8 1V-10M-8 6H-5M0 6H3"
-        : "M-5-6A6 6 0 1 1 4 0Q0 3 0 6M0 10V11";
-
     icon.append(svg("path", {
-      d: path,
+      d: deviceTypes[device.category].path,
       fill: "none",
       stroke: "currentColor",
       "stroke-width": 2.5,
@@ -458,10 +502,16 @@ window.UgnayDashboard = (() => {
 
     data = {
       ...next,
-      devices: next.devices.map((device) => ({
-        ...device,
-        name: deviceName(device)
-      }))
+      devices: next.devices.map((record) => {
+        const device = {
+          ...record,
+          is_local_device: record.is_local_device || record.ip_address === next.network?.local_ip,
+          is_gateway: record.is_gateway || next.network?.gateway_addresses?.includes(record.ip_address)
+        };
+        device.category = classifyDevice(device);
+        device.name = deviceName(device);
+        return device;
+      })
     };
 
     byId("local-ip").textContent =
@@ -576,6 +626,7 @@ window.UgnayDashboard = (() => {
 
     if (!device) {
       [
+        "map-device-avatar",
         "map-device-name",
         "map-device-trust",
         "map-device-hostname",
@@ -586,6 +637,7 @@ window.UgnayDashboard = (() => {
       return;
     }
 
+    byId("map-device-avatar").replaceChildren(deviceIcon(device, 38));
     byId("map-device-name").textContent = device.name;
     byId("map-device-name").title = device.name;
 
@@ -1087,6 +1139,7 @@ window.UgnayDashboard = (() => {
       devices.map((device) => [
         device.id,
         device.name,
+        device.category,
         device.trust,
         device.ip_address,
         device.mac_address,
@@ -3451,6 +3504,7 @@ window.UgnayDashboard = (() => {
     byId("open-map-device").disabled = true;
 
     [
+      "map-device-avatar",
       "map-device-name",
       "map-device-trust",
       "map-device-hostname",

@@ -1,37 +1,134 @@
 # UGNAY — LAN Health Checker interface
 
-The default entry point now serves an HTML, CSS, and JavaScript authentication
-interface based on the supplied Login, Sign up, and Guest designs. Animated
-gradient backdrops and an SVG network map run locally, with no CDN dependencies.
-The original desktop interface is available with `python main.py --desktop`.
+UGNAY is a local Windows network health checker with a browser interface. It
+discovers responding IPv4 devices, runs ping tests, saves results in SQLite,
+and provides network summaries and reports. The HTML, CSS, JavaScript, and
+graphics are served locally, with no CDN dependencies.
+
+## Installation
+
+### Requirements
+
+- **Windows** for live network discovery and ping tests.
+- **Python 3.11 or newer**, with pip and the Python launcher (`py`).
+- **Git** if cloning the repository; downloading and extracting a ZIP also works.
+- A browser and an active Wi-Fi or Ethernet connection for scanning your LAN.
+- Internet access to download the source and Python dependencies during setup.
+
+Run the following commands in **PowerShell**. If `py` is unavailable, use
+`python` instead after checking that `python --version` reports 3.11 or newer.
+
+### 1. Get the source code
+
+```powershell
+git clone https://github.com/lumiji/CCS_234-UGNAY.git
+cd CCS_234-UGNAY
+```
+
+If you already have the project or downloaded a ZIP, open PowerShell in the
+extracted project folder containing `main.py` and `requirements.txt` instead.
+Run all remaining commands from that folder.
+
+### 2. Create a virtual environment and install dependencies
+
+```powershell
+py -3 --version
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Check that the displayed Python version is 3.11 or newer before creating the
+environment. `requirements.txt` installs `reportlab>=4.0` for PDF reports and
+its dependencies. No Node.js, npm build, or separate database server is required.
+The commands below use the virtual environment's Python directly, so activating
+it or changing PowerShell's execution policy is unnecessary.
+
+### 3. Create the first administrator
+
+```powershell
+.\.venv\Scripts\python.exe main.py --create-admin
+```
+
+Enter a username, email address, and a password of **12–128 characters**, then
+confirm the password. Password entry is hidden. There are no default credentials.
+This command creates the account and exits; it does not start the server.
+
+The local SQLite database at `data/ugnay.sqlite3` and its tables are created
+automatically. No manual database initialization is needed.
+
+### 4. Start UGNAY
+
+```powershell
+.\.venv\Scripts\python.exe main.py
+```
+
+Keep the terminal running and open **http://127.0.0.1:8000** in your browser.
+Sign in with the administrator account and select **Scan network** to discover
+responding devices. Scans do not run automatically at startup. New accounts
+created through **Sign up** require approval in the administrator's **Access**
+page; approved users must sign in again.
+
+Press **Ctrl+C** in the terminal to stop the server. To run UGNAY again, open
+PowerShell in the project folder and repeat the start command. Your saved
+accounts and network results remain in the database.
+
+### Run without an IDE
+
+After installing the dependencies, double-click **Start UGNAY.bat** in File
+Explorer, then open **http://127.0.0.1:8000** in your browser. The launcher uses
+`.venv\Scripts\python.exe` when available; otherwise it uses the installed
+Python through `py -3` or `python`. It checks the Python version and ReportLab
+before starting and keeps error messages visible if startup fails.
+
+Keep the command window open while using UGNAY and press **Ctrl+C** to stop.
+For quicker access, create a desktop shortcut to `Start UGNAY.bat`.
+
+### Startup options and troubleshooting
+
+If port 8000 is already in use, start on another port and open the matching URL:
+
+```powershell
+.\.venv\Scripts\python.exe main.py --port 8080
+```
+
+Open **http://127.0.0.1:8080**. The application accepts local connections only.
+Serve it through Python; opening `ugnay/web/static/index.html` directly cannot
+use the application API.
+
+To store the database elsewhere, use the same `--database` path for account
+creation, startup, and password recovery. For example:
+
+```powershell
+.\.venv\Scripts\python.exe main.py --database data/custom.sqlite3 --create-admin
+.\.venv\Scripts\python.exe main.py --database data/custom.sqlite3
+```
+
+| Issue | What to check |
+| --- | --- |
+| `py` or `python` is not recognized | Install Python 3.11+ with pip and the launcher, or enable Python on PATH, then reopen PowerShell. |
+| `No module named reportlab` | Repeat the dependency installation command using `.\.venv\Scripts\python.exe`, then use that same interpreter to start UGNAY. |
+| `.venv\Scripts\python.exe` is missing | Create the virtual environment from the project folder before running the remaining commands. |
+| The browser cannot connect | Keep the server terminal open and use the exact address and port printed by UGNAY. |
+| Login fails after creating an administrator | Ensure account creation and startup use the same database path. |
+| No devices appear | Run a scan on Windows with an active LAN connection. Sleeping devices or devices blocking ICMP may not respond. |
+
+For the current feature and role guide, see
+[System Capabilities and Role Guide](docs/current-system-capabilities.md).
 
 ## Web interface and authentication
 
-Start the local application with Python 3.10 or newer:
-
-```powershell
-python main.py
-```
-
-Open **http://127.0.0.1:8000**. Use `#login`, `#signup`, or `#guest` to open a
-specific authentication screen. An alternative port is supported with `--port 8080`.
-Serve the frontend through Python; opening `web/index.html` directly cannot call
-the authentication API. There are no new pip or npm dependencies.
+After completing the installation above, use `#login`, `#signup`, or `#guest`
+on the local application URL to open a specific authentication screen.
 
 SQLite creates `data/ugnay.sqlite3` automatically, including the roles,
 role_permissions, users, and sessions tables. The database and its journal files
 are ignored by Git. Back up the database with the server stopped. To choose a
 different database, pass `--database path/to/ugnay.sqlite3` to each command.
 
-Create your first administrator through the local terminal:
-
-```powershell
-python main.py --create-admin
-```
-
-Enter a username, email, and password when prompted. Passwords are hidden during
-entry. No default credentials are installed. Public signup always creates a
-regular user, regardless of fields submitted by the client.
+Create the first administrator through the local terminal as shown in the
+installation steps. Public signup always creates a pending regular user,
+regardless of fields submitted by the client. An administrator must approve
+the account before it can use the workspace.
 
 | Role | Permissions |
 | --- | --- |
@@ -63,14 +160,13 @@ Forgot password opens recovery guidance. An admin can reset a password from the
 Account access panel. A person who manages the local installation can also run:
 
 ```powershell
-python main.py --reset-password USERNAME
+.\.venv\Scripts\python.exe main.py --reset-password USERNAME
 ```
 
 There is no email delivery or email-based recovery configured. The server binds
 only to loopback and uses HTTP. It is intended for local use; public deployment
 requires a production server, HTTPS with Secure cookies, and deployment-specific
-security configuration. The legacy `--desktop` interface remains a separate,
-unauthenticated local tool; web authentication does not protect direct OS or
+security configuration. Web authentication does not protect direct OS or
 database access.
 
 Administrators and users share the Dashboard, Devices, Tests, and Reports layouts:
@@ -245,6 +341,11 @@ activities, historical reports, guest exclusion, and unchanged admin restriction
 the default timeout, and rejection of unsupported timeout values.
 
 ## Original desktop interface
+
+> Historical reference: the remaining sections describe an earlier Tkinter
+> version. Its desktop modules and the `--desktop` option are absent from the
+> current source tree. Use the web installation instructions above for this
+> version.
 
 A runnable Python Tkinter interface based on the supplied Overview, Devices,
 Ping tests, and Reports designs, with Windows IPv4 network detection and ICMP

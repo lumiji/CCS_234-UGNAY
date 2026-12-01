@@ -247,7 +247,8 @@ class DiscoveryService:
                 # Store the adapter's priority and corresponding network details.
                 candidates.append((
                     priority,
-                    NetworkInfo(str(address), str(interface.network))
+                    NetworkInfo(str(address), str(interface.network),
+                                tuple(row.get("GatewayAddresses") or ()))
                 ))
 
             except (KeyError, ValueError, TypeError) as error:
@@ -363,6 +364,8 @@ class DiscoveryService:
                 mac_address=identity["mac_address"],
                 vendor=identity["vendor"],
                 is_locally_administered=identity["is_locally_administered"],
+                is_local_device=device.ip_address == detected.local_ip,
+                is_gateway=device.ip_address in detected.gateway_addresses,
                 identification_source=(
                     "IEEE vendor registry" if identity["vendor"] else None
                 ),
@@ -376,10 +379,7 @@ class DiscoveryService:
         # Package the scan information and discovered devices into a shared
         # DiscoveryResult object for use by other application components.
         return DiscoveryResult(
-            network=NetworkInfo(
-                local_ip=detected.local_ip,
-                subnet=str(network)
-            ),
+            network=replace(detected, subnet=str(network)),
             scanned_at=datetime.now().astimezone(),
             devices=devices,
         )
